@@ -93,5 +93,20 @@ progress::-moz-progress-bar { background: var(--ink); }
 #spoken span { padding: .05em .15em; margin: 0 -.15em; border-radius: .15em; color: var(--soft); }
 #spoken span.said { color: var(--ink); }
 #spoken span.now { background: var(--marker); color: var(--on-marker); }
+#spoken .upcoming { display: none; }
+@media (min-width: 52rem) {
+  main { max-width: 64rem; }
+  .playback { scroll-margin-top: 1.25rem; }
+  #reading .figures { font-size: 1rem; }
+  #spoken {
+    color: var(--soft);
+    font-size: clamp(1.625rem, 2vw, 1.875rem);
+    line-height: 1.5;
+    max-height: 18em;
+    max-height: clamp(8lh, round(down, 58vh, 1lh), 16lh);
+    scrollbar-gutter: stable;
+  }
+  #spoken .upcoming { display: block; }
+}
 footer { margin-top: 1.75rem; font-size: .875rem; }
 a { color: inherit; }

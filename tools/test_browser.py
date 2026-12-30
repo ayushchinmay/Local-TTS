@@ -81,9 +81,18 @@ def check(page, args):
         wait("el('count').textContent.includes('3,033 words')")
         assert page.input_value("#text") == text
         page.click("#say")
-        wait("el('elapsed').textContent === '0:01'")
+        wait("el('elapsed').textContent !== '0:00' && el('spoken').querySelector('.now')")
         page.click("#pause")
         wait("el('passage').textContent.startsWith('Paused')")
+        # Desktop reading shows the paragraphs ahead before they are generated.
+        assert "We arrived home." in page.inner_text("#spoken")
+        assert page.eval_on_selector("#spoken", """box => {
+            const style = getComputedStyle(box);
+            const current = box.querySelector('.now');
+            return current && box.clientWidth > 700 && parseFloat(style.fontSize) >= 26 &&
+                box.clientHeight >= 8 * parseFloat(style.lineHeight) - 1 &&
+                current.getBoundingClientRect().top >= box.getBoundingClientRect().top - 1;
+        }""")
         assert page.is_disabled("#open-text") and page.inner_text("#pause") == "Resume"
         position = page.inner_text("#elapsed")
         page.wait_for_timeout(1200)
@@ -144,7 +153,7 @@ def check(page, args):
         page.click("#forget")
         wait("el('voice').value === 'anna' && !el('say').disabled")
     page.click("#say")
-    wait("el('spoken').children.length")
+    wait("el('spoken').querySelector('span')")
     select("neutts")  # stop playback and invalidate the old worker
     assert page.input_value("#voice") == ("mine" if args.clip else "amelia")
     speak()

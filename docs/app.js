@@ -497,13 +497,33 @@ function duration(seconds) {
   return `${Math.floor(rounded / 60)} min ${rounded % 60} s`;
 }
 
+// Desktop readers can look ahead even while the worker is preparing a passage.
+// Replace the preview with timed words in place, keeping the text below stable.
+function prepareReader(phrases) {
+  const box = $('spoken');
+  const preview = document.createDocumentFragment();
+  for (const { text } of phrases) {
+    const line = document.createElement('div');
+    line.className = 'upcoming';
+    line.textContent = text;
+    preview.append(line);
+  }
+  box.replaceChildren(preview);
+  box.scrollTop = 0;
+  if (phrases.length > 1 && matchMedia('(min-width: 52rem)').matches &&
+      box.getBoundingClientRect().bottom > innerHeight) {
+    $('say').parentElement.scrollIntoView({ block: 'start' });
+  }
+}
+
 listeners.sentence = ({ run }) => {
   if (now?.run !== run) return;
   const base = now.player.made;
   if (now.words.at(-1)?.end === Infinity) now.words.at(-1).end = base;
   now.starts.push(base);
-  now.line = document.createElement('div');
-  $('spoken').append(now.line);
+  now.line = $('spoken').children[now.starts.length - 1];
+  now.remaining = now.line.firstChild;
+  if (!matchMedia('(min-width: 52rem)').matches) now.remaining.data = '';
   $('status').textContent = now.total > 1 ? `Generating passage ${now.starts.length} of ${now.total}…` : 'Generating audio…';
 };
 listeners.audio = ({ run, pcm }) => { if (now?.run === run) now.player.push(pcm); };
@@ -511,7 +531,10 @@ listeners.word = ({ run, word, start, end }) => {
   if (now?.run !== run) return;
   const span = document.createElement('span');
   span.textContent = word;
-  now.line.append(span, ' ');
+  now.line.classList.remove('upcoming');
+  const remaining = now.remaining.data;
+  now.remaining.data = remaining.startsWith(word) ? remaining.slice(word.length).trimStart() : '';
+  now.remaining.before(span, ' ');
   const base = now.starts.at(-1);
   now.words.push({ span, start: base + start, end: base + end });
 };
@@ -564,6 +587,8 @@ $('pause').onclick = () => {
 function endSpeaking() {
   const current = now.words[now.index];
   if (current) current.span.className = 'said';
+  $('spoken').querySelectorAll('.upcoming').forEach(line => line.remove());
+  now.remaining?.remove();
   now = null;
   $('say').textContent = 'Read it aloud';
   show($('pause'), false);
@@ -610,6 +635,7 @@ $('say').onclick = async () => {
   $('status').textContent = 'Getting ready to speak…';
   show($('spoken'));
   show($('reading'));
+  prepareReader(phrases);
   follow(it);
   try {
     await useVoice(it);

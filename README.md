@@ -39,8 +39,10 @@ preserving pitch. Both engines infer emphasis from the text and reference.
    **Open .txt file** for a UTF-8 plain text file. For Word and PDF documents, copy the text.
 2. Check the word count and rough reading time. A 3,033-word document fits in one reading.
    Choose **Read it aloud** once. The app splits the text into short passages and plays them in order.
-3. Use **Pause** and **Resume** to keep your place. Speech generation continues while playback is
-   paused. The progress bar follows playback, and the message below the text tracks generation.
+3. Follow the highlight as you listen. On desktop the wider reader shows upcoming passages
+   and scrolls to keep your place. Use **Pause** and **Resume** to control playback. Speech
+   generation continues while paused. The progress bar follows playback, and the message below
+   the text tracks generation.
 4. When all passages are ready, **Save audio** downloads one WAV. You can save before playback ends.
    Keep this tab open until the download finishes. **Stop** cancels any remaining generation, and
    switching models clears the current output.
