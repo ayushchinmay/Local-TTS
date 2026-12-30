@@ -8,7 +8,7 @@ import tarfile
 from urllib.request import urlopen
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
-OUT = DOCS / "engine" / "pocket"
+OUT = DOCS / "engine" / "ort"
 LICENSES = DOCS / "licenses"
 ORT = "1.29.0"
 
@@ -39,19 +39,6 @@ parser.add_argument("--cache", type=Path, help="Look here for previously downloa
 args = parser.parse_args()
 OUT.mkdir(exist_ok=True, parents=True)
 LICENSES.mkdir(exist_ok=True, parents=True)
-
-with package("pocket-tts-onnx", "0.1.0",
-             "54bVi/F5oprVyIP86Jw32PobUVdsrOlywZUf5QNNj2UPWDctMTGq7v6QptGPW/Gn3XmKC0SjBhup/lxlGKNSNQ==") as src:
-    (LICENSES / "Pocket-CC-BY-4.0.txt").write_bytes(src.extractfile("package/LICENSE").read().rstrip() + b"\n")
-    for name in ["tts.js", "text.js", "sentencepiece.js"]:
-        js = src.extractfile(f"package/dist/{name}").read().decode().split("//# sourceMappingURL")[0]
-        # Resolve the package's two internal imports without a bundler. Don't retain
-        # old voice prompts after the user deletes or replaces a cloned voice.
-        js = js.replace('import { executionProviders } from "#platform";', 'const executionProviders = ["wasm"];')
-        js = js.replace('from "#ort"', 'from "./ort.wasm.min.js"')
-        js = js.replace('clonedVoices = new Map();', 'clonedVoices = new WeakMap();')
-        header = "// Adapted from thewh1teagle/pocket-tts-onnx 0.1.0 (CC BY 4.0). See tools/get_pocket_runtime.py.\n"
-        (OUT / name).write_bytes((header + js.rstrip() + "\n").encode())
 
 with package("onnxruntime-web", ORT,
              "LuQlpX6MFLJZu756erwUeb1mNfoJGbs1kzDwJGNlf5RvfYMdqhcY3vNpDPK40CUV2HoWTkIj+uS0o36GFHjeYw==") as src:

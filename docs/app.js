@@ -23,9 +23,12 @@ const LANGUAGES = {
     text: 'Olá! Gravei uma única frase e agora meu telefone consegue ler qualquer texto com a minha voz.' },
   ko: { name: '한국어', scripts: ['아침 기차가 또 늦어서 커피를 한 잔 사 들고 창가에 앉아 비가 내리는 모습을 바라보았습니다.'],
     text: '안녕하세요! 문장 하나만 녹음했는데, 이제 제 휴대폰이 제 목소리로 글을 읽어 줍니다.' },
+  zh: { name: 'Mandarin', scripts: ['今天早上火车晚点了，我买了一杯咖啡，坐在窗边，静静地看着外面下雨。'],
+    text: '等一下，你听到了吗？我以为是雨声。可是突然之间，整个房间都安静了下来。' },
 };
 const MODELS = {
   neutts: {
+    languages: ['en', 'fr', 'de', 'es', 'it', 'pt', 'ko'],
     name: 'NeuTTS Mini 1', worker: 'engine-worker.js', shelf: 'my-voice', downloaded: 'downloaded',
     note: 'Seven languages and word highlighting. The 128 MB model includes voice cloning.',
     voices: {
@@ -33,14 +36,15 @@ const MODELS = {
       oscar: { name: 'Oscar', language: 'en', transcript: 'Bitcoin mining can be done with graphics cards' },
     },
   },
-  pocket: {
-    name: 'Pocket TTS', worker: 'pocket-worker.js', shelf: 'my-voice-pocket-en-v1', downloaded: 'downloaded-pocket-en-v1',
-    note: 'English with adjustable voice variation. About 193 MB to speak and 39 MB more to clone a voice. Model files come from Hugging Face.',
-    voices: { alba: { name: 'Alba' }, anna: { name: 'Anna' }, michael: { name: 'Michael' } },
+  hojo: {
+    languages: ['en', 'zh'],
+    name: 'Hojo-TTS-Light V2', worker: 'hojo-worker.js', shelf: 'my-voice-hojo-v2', downloaded: 'downloaded-hojo-v2',
+    note: 'English and Mandarin. About 192 MB to speak, plus 70 MB to clone a voice. No transcript needed.',
+    voices: { amelia: { name: 'Amelia' }, oscar: { name: 'Oscar' } },
   },
 };
 let model, training = false, loaded = false;
-const pocket = () => model === MODELS.pocket;
+const hojo = () => model === MODELS.hojo;
 function pref(key) { try { return localStorage.getItem(key); } catch { return null; } }
 function remember(key, value) { try { localStorage.setItem(key, value); } catch { /* private window */ } }
 const LONGEST = 15, SHORTEST = 3;   // seconds of recording
@@ -147,18 +151,16 @@ $('download').onclick = () => getModel().catch(() => {});
 
 let take = null, recording = null, script = 0;
 function controls() {
-  const blocked = !pocket() && !window.crossOriginIsolated;
+  const blocked = !hojo() && !window.crossOriginIsolated;
   $('model').disabled = training || !!recording;
   $('mic').disabled = training;
   for (const id of ['pick', 'own', 'other', 'language', 'consent', 'transcript', 'forget']) {
     $(id).disabled = training || !!recording;
   }
-  $('language').disabled ||= pocket();
   $('download').disabled = blocked;
   $('train').disabled = blocked || training || !take || !$('consent').checked;
   $('say').disabled = !loaded || training || !!recording;
-  for (const id of ['voice', 'speed', 'variation', 'speech-language']) $(id).disabled = training || !!now;
-  $('speech-language').disabled ||= pocket();
+  for (const id of ['voice', 'speed', 'speech-language']) $(id).disabled = training || !!now;
 }
 const context = () => {
   const c = context.it ??= new AudioContext();
@@ -285,10 +287,10 @@ function setScript() {
   show($('other'), scripts.length > 1 && !ownWords());
 }
 function useOwnWords(on) {
-  show($('words'), on && !pocket());
+  show($('words'), on && !hojo());
   show($('script'), !on);
   $('how').textContent = !on ? 'Read this aloud with the rhythm and expression you want to hear.'
-    : pocket() ? 'Speak naturally in English for 5 to 8 seconds. No transcript needed.'
+    : hojo() ? 'Speak naturally in English or Mandarin for 5 to 8 seconds. No transcript needed.'
     : 'Speak for 5 to 8 seconds and write down exactly what you said.';
   $('own').textContent = on ? 'Read a sentence instead' : 'Use my own words';
   setScript();
@@ -331,9 +333,9 @@ const stage = (name) => {
 const WARNINGS = [[1, 'There was under 3 seconds of speech, so it may sound less like you.'], [2, 'The recording is long, so speech will start more slowly.'],
   [4, 'There may be a noise right at the start or end.'], [8, 'Some words may not match the text.']];
 
-// Pocket's encoder expects mono 24 kHz. Use the browser's band-limited resampler.
+// Hojo’s encoder expects mono 24 kHz. Use the browser's band-limited resampler.
 async function samplesForModel({ samples, rate }) {
-  if (!pocket() || rate === RATE) return { samples: samples.slice(), rate };
+  if (!hojo() || rate === RATE) return { samples: samples.slice(), rate };
   const offline = new OfflineAudioContext(1, Math.ceil(samples.length * RATE / rate), RATE);
   const source = offline.createBufferSource();
   source.buffer = offline.createBuffer(1, samples.length, rate);
@@ -346,8 +348,8 @@ async function samplesForModel({ samples, rate }) {
 $('train').onclick = async () => {
   if (!take || !$('consent').checked || training) return;
   const language = $('language').value;
-  const transcript = pocket() ? '' : ownWords() ? $('transcript').value.trim() : $('script').textContent;
-  if (!pocket() && !transcript) { problem('Write down every word said in the recording for NeuTTS.'); return $('transcript').focus(); }
+  const transcript = hojo() ? '' : ownWords() ? $('transcript').value.trim() : $('script').textContent;
+  if (!hojo() && !transcript) { problem('Write down every word said in the recording for NeuTTS.'); return $('transcript').focus(); }
   problem('');
   clearOutput();
   $('review').pause();
@@ -413,8 +415,8 @@ async function useVoice(it) {
   if (inUse === id) return;
   const engine = worker;
   const voice = id === 'mine' ? model.mine : model.voices[id];
-  if (!pocket() && !voice.bytes) {
-    const response = await fetch(`voices/${id}.mtv`);
+  if (!voice.bytes) {
+    const response = await fetch(`voices/${id}.${hojo() ? 'hojo' : 'mtv'}`);
     if (!response.ok) throw new Error(`Could not load ${voice.name}. Try again.`);
     voice.bytes = new Uint8Array(await response.arrayBuffer());
   }
@@ -544,14 +546,16 @@ function clearOutput() {
 
 $('say').onclick = async () => {
   if (now) return stopSpeaking();
-  const language = $('speech-language').value, phrases = phrasesOf($('text').value, language);
+  const text = $('text').value;
+  const language = hojo() && /\p{Script=Han}/u.test(text) ? 'zh' : $('speech-language').value;
+  const phrases = phrasesOf(text, language);
   if (!phrases.length) return $('text').focus();
-  const speed = Number($('speed').value), temperature = Number($('variation').value);
+  const speed = Number($('speed').value);
   problem('');
   $('review').pause();
   session('playback');
   const letters = phrases.reduce((n, p) => n + p.text.length, 0);
-  const player = new Player(letters * (language === 'ko' ? 0.16 : 0.065) / speed);
+  const player = new Player(letters * (language === 'zh' ? 0.23 : language === 'ko' ? 0.16 : 0.065) / speed);
   const it = now = { run: ++runs, player, words: [], base: 0, finished: false };
   controls();
   $('say').textContent = 'Stop';
@@ -564,7 +568,7 @@ $('say').onclick = async () => {
     if (now !== it) return;
     player.began = performance.now();
     follow(it);
-    const { ms } = await ask('speak', { run: it.run, phrases, language, speed, temperature });
+    const { ms } = await ask('speak', { run: it.run, phrases, language, speed });
     if (now !== it) return;
     if (!player.made) throw new Error('The model returned no speech. Try a different sentence.');
     player.flush();
@@ -609,27 +613,26 @@ function selectModel() {
   $('consent').checked = false;
   show($('trained'), false);
   show($('stages'), false);
-  show($('variation-label'), pocket());
   modelNote();
   $('current-model').textContent = model.name;
   $('download').textContent = pref(model.downloaded) ? 'Load the model' : 'Download the model';
   $('take-note').textContent = `This saves a voice for ${model.name} only. Switch models to reuse this recording before closing the tab.`;
-  $('delivery').textContent = 'Leave a blank line for a longer pause.' + (pocket() ? ' Higher variation can change both expression and pronunciation.' : '');
-  const languages = pocket() ? ['en'] : Object.keys(LANGUAGES);
+  $('delivery').textContent = 'Leave a blank line for a longer pause.' + (hojo() ? ' Hojo follows the language of your text.' : '');
+  const { languages } = model;
   const defaultLanguage = languages.includes(theirs) ? theirs : 'en';
   for (const id of ['language', 'speech-language']) {
     $(id).replaceChildren(...languages.map(code => new Option(LANGUAGES[code].name, code)));
   }
-  $('language').value = pocket() ? 'en' : take?.language || model.recordLanguage || defaultLanguage;
+  $('language').value = languages.includes(take?.language) ? take.language : model.recordLanguage || defaultLanguage;
   $('speech-language').value = model.speechLanguage || model.mine?.language || defaultLanguage;
   listVoices(model.voice);
   useOwnWords(ownWords());
   suggest();
   controls();
 
-  if (!pocket() && !window.crossOriginIsolated) {
+  if (!hojo() && !window.crossOriginIsolated) {
     const cannotRun = () => {
-      if (!pocket()) problem('NeuTTS needs browser threads. Try Pocket TTS for English, or open the page in Safari or Chrome outside an in-app browser.');
+      if (!hojo()) problem('NeuTTS needs browser threads. Try Hojo for English or Mandarin, or open the page in Safari or Chrome outside an in-app browser.');
     };
     if (!('serviceWorker' in navigator) || sessionStorage.getItem('reloaded')) cannotRun();
     else window.noThreads?.then((refused) => refused && cannotRun());
@@ -637,8 +640,25 @@ function selectModel() {
 }
 
 await Promise.all(Object.values(MODELS).map(findMine));
-$('model').value = pref('speech-model') === 'pocket' ? 'pocket' : 'neutts';
+$('model').value = ['hojo', 'pocket'].includes(pref('speech-model')) ? 'hojo' : 'neutts';
 $('model').onchange = selectModel;
 selectModel();
+
+// A retired engine's cached embeddings cannot be used by either current model.
+// Offer removal without silently deleting a returning visitor's private data.
+const retired = ['pocket-tts-en-v1', 'my-voice-pocket-en-v1'];
+if (self.caches) caches.keys().then(keys => {
+  if (!retired.some(key => keys.includes(key))) return;
+  const remove = $('remove-previous');
+  remove.textContent = 'Remove old Pocket TTS files and voice';
+  show(remove);
+  remove.onclick = async () => {
+    if (!confirm('Delete the previous Pocket TTS download and its saved voice? This cannot be undone. Your NeuTTS and Hojo voices will stay on this device.')) return;
+    try {
+      await Promise.all(retired.map(key => caches.delete(key)));
+      show(remove, false);
+    } catch { problem('The browser could not remove the previous model.'); }
+  };
+}).catch(() => {});
 drawWave([], false);
 addEventListener('resize', () => { if (!recording && !take) drawWave([], false); });

@@ -1,6 +1,6 @@
 export const RATE = 24000;
 
-// Pocket can copy long stretches of room tone from the reference. Keep quiet
+// Cloned voices can copy long stretches of room tone from the reference. Keep quiet
 // onsets and breaths. Explicit line and paragraph pauses are added afterwards.
 export function limitSilence() {
   let spoken = false, quiet = 0;
@@ -27,14 +27,15 @@ export function limitSilence() {
 // Keep a question and answer in the same request. Give paragraph breaks
 // more room than a comma or a forced length cut.
 export function phrasesOf(text, language) {
-  // NeuTTS caps each request at 30 seconds. Korean syllables take longer to say.
-  const limit = language === 'ko' ? 105 : 210;
+  // NeuTTS caps each request at 30 seconds. Allow extra time for CJK scripts.
+  const limit = language === 'zh' ? 80 : language === 'ko' ? 105 : 210;
+  const joiner = language === 'zh' ? '' : ' ';
   const segmenter = Intl.Segmenter && new Intl.Segmenter(language, { granularity: 'sentence' });
   const phrases = [];
   const add = (s, pause) => {
     if (/[\p{L}\p{N}]/u.test(s)) phrases.push({ text: s.trim(), pause });
   };
-  const gap = (s) => /(?:…|\.{3})["'”’)]*$/.test(s) ? 0.42 : /[!?]["'”’)]*$/.test(s) ? 0.31 : 0.23;
+  const gap = (s) => /(?:…|\.{3})["'”’)]*$/.test(s) ? 0.42 : /[!?！？]["'”’)]*$/.test(s) ? 0.31 : 0.23;
 
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) {
@@ -47,13 +48,13 @@ export function phrasesOf(text, language) {
     let group = '';
     for (let s of sentences) {
       s = s.trim();
-      if (group && group.length + s.length + 1 > limit) {
+      if (group && group.length + s.length + joiner.length > limit) {
         add(group, gap(group));
         group = '';
       }
       while (s.length > limit) {
         const head = s.slice(0, limit);
-        const clause = Math.max(...[', ', '; ', ': ', ' — '].map(mark => head.lastIndexOf(mark)));
+        const clause = Math.max(...[', ', '; ', ': ', ' — ', '，', '；', '：'].map(mark => head.lastIndexOf(mark)));
         let cut = clause >= limit / 3 ? clause + 1 : head.lastIndexOf(' ');
         if (cut <= 0) cut = limit;
         // Avoid splitting a surrogate pair on the hard length limit.
@@ -61,7 +62,7 @@ export function phrasesOf(text, language) {
         add(s.slice(0, cut), 0.12);
         s = s.slice(cut).trimStart();
       }
-      group = group ? group + ' ' + s : s;
+      group = group ? group + joiner + s : s;
     }
     add(group, 0.42);
   }

@@ -30,16 +30,20 @@ def check(page, args):
         }}""")
         assert page.is_hidden("#problem"), page.inner_text("#problem")
 
+    def local_only():
+        origins = (args.url, "blob:" + args.url)
+        assert all(method == "GET" and url.startswith(origins) for method, url in requests), requests
+
     def select(model):
         page.select_option("#model", model)
         assert page.is_hidden("#save") and page.is_hidden("#spoken")
-        assert page.locator("#speech-language option").count() == (1 if model == "pocket" else 7)
+        assert page.locator("#speech-language option").count() == (2 if model == "hojo" else 7)
         if page.is_visible("#download"):
             page.click("#download")
         wait("!el('say').disabled")
 
-    def speak():
-        page.fill("#text", "Ready? Let's try it.\n\nOne more time.")
+    def speak(text="Ready? Let's try it.\n\nOne more time."):
+        page.fill("#text", text)
         page.click("#say")
         wait("!el('save').hidden")
         assert page.locator("#spoken span").count() >= 2
@@ -63,6 +67,7 @@ def check(page, args):
     page.goto(args.url)
     page.wait_for_function("crossOriginIsolated && !document.querySelector('#model').disabled")
     assert page.input_value("#model") == "neutts"
+    assert page.locator("#model option").all_text_contents() == ["NeuTTS Mini 1", "Hojo-TTS-Light V2"]
     select("neutts")
     speak()
     if args.clip:
@@ -70,32 +75,50 @@ def check(page, args):
         page.wait_for_selector("#take")
         page.fill("#transcript", args.transcript)
         clone()
-    assert not any(url.startswith("https:") for _, url in requests)
-
-    select("pocket")
-    assert page.input_value("#voice") == "alba" and page.is_hidden("#words")
+    assert not any("/models/hojo/" in url for _, url in requests)
+    select("hojo")
+    assert page.input_value("#voice") == "amelia" and page.is_hidden("#words")
+    page.select_option("#voice", "oscar")
     page.select_option("#speed", "0.95")
-    page.select_option("#variation", "0.55")
     speak()
+    page.select_option("#speech-language", "zh")
+    speak("你好，今天天气很好。\n\n我们一起去散步吧。")
+    page.select_option("#speech-language", "en")
     if args.clip:
         clone()  # same in-memory audio, separate model-specific embedding
-    assert all(method == "GET" for method, _ in requests)
+    local_only()
     requests.clear()
 
     page.reload()
     wait("!el('say').disabled")
-    assert page.input_value("#model") == "pocket"
+    assert page.input_value("#model") == "hojo"
     if args.clip:
         assert page.input_value("#voice") == "mine"
         speak()
         page.click("#forget")
-        wait("el('voice').value === 'alba' && !el('say').disabled")
+        wait("el('voice').value === 'amelia' && !el('say').disabled")
     page.click("#say")
     wait("el('spoken').children.length")
     select("neutts")  # stop playback and invalidate the old worker
     assert page.input_value("#voice") == ("mine" if args.clip else "amelia")
     speak()
-    assert not any(url.startswith("https:") for _, url in requests), "Expected a cached reload"
+    local_only()
+    assert not any(url.endswith(".bin") for _, url in requests), "Expected a cached reload"
+    # Simulate a returning visitor. Old embeddings must never become Hojo input.
+    page.evaluate("""async () => {
+        localStorage.setItem("speech-model", "pocket");
+        await (await caches.open("my-voice-pocket-en-v1")).put("voice", new Response("previous"));
+    }""")
+    page.reload()
+    wait("el('model').value === 'hojo' && !el('say').disabled")
+    assert page.input_value("#voice") == "amelia"
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.click("#remove-previous")
+    page.wait_for_selector("#remove-previous", state="hidden")
+    assert not page.evaluate("caches.has('my-voice-pocket-en-v1')")
+    if args.clip:
+        assert page.evaluate("caches.has('my-voice')")
+    local_only()
     assert not errors, errors
 
 

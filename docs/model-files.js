@@ -5,13 +5,13 @@ export async function cachedFile(cache, path) {
   const hit = await cache.match(path);
   if (hit || location.origin !== 'https://ayushchinmay.github.io' ||
       !location.pathname.startsWith('/Local-TTS/')) return hit;
-  if (path === 'voice' || path.startsWith('models/')) {
+  if (path === 'voice' || /^models\/[^/]+$/.test(path)) {
     return cache.match('/neutts-voice-demo/' + path);
   }
 }
 
 // Local NeuTTS parts use their content-addressed names. Verify the full
-// digest for each third-party Pocket file before using or caching it.
+// digest for each Hojo model part before using or caching it.
 async function matches(bytes, sha256) {
   if (!sha256) return true;
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));

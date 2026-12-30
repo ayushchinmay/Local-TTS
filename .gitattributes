@@ -1,7 +1,9 @@
 *.bin binary
 *.wasm binary
 *.mtv binary
-docs/engine/pocket/*.js text eol=lf linguist-vendored
-docs/engine/pocket/*.wasm linguist-vendored
+*.hojo binary
+docs/models/hojo/*.json text eol=lf linguist-generated
+docs/engine/ort/*.js text eol=lf linguist-vendored
+docs/engine/ort/*.wasm linguist-vendored
 docs/licenses/ORT-*.txt text eol=lf linguist-vendored
-docs/licenses/Pocket-*.txt text eol=lf linguist-vendored
+docs/licenses/Hojo-*.txt text eol=lf linguist-vendored
