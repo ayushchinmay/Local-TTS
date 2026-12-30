@@ -1,3 +1,7 @@
 *.bin binary
 *.wasm binary
 *.mtv binary
+docs/engine/pocket/*.js text eol=lf linguist-vendored
+docs/engine/pocket/*.wasm linguist-vendored
+docs/licenses/ORT-*.txt text eol=lf linguist-vendored
+docs/licenses/Pocket-*.txt text eol=lf linguist-vendored
