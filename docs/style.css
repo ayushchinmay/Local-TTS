@@ -34,7 +34,13 @@ label { font-size: .9375rem; }
 h2 label { color: inherit; font: inherit; }
 #model { flex: 0 1 15rem; font-weight: 600; }
 #model-ready { color: var(--good); font-weight: 600; }
-#delivery { margin: -.45rem 0 1rem; }
+#text { margin: 0; min-height: 7rem; }
+#count { margin-top: .4rem; color: var(--ink); font-weight: 600; }
+#delivery { margin: .15rem 0 1rem; }
+.playback > * { flex: 1 1 auto; }
+.playback #say { flex-basis: 8rem; }
+#reading progress { margin-top: .85rem; display: block; }
+#reading .row { margin-top: .35rem; gap: .25rem; }
 #get { scroll-margin-top: 1rem; }
 @media (max-width: 30rem) { #model { flex: 1 1 100%; } }
 
@@ -83,7 +89,7 @@ progress::-moz-progress-bar { background: var(--ink); }
 
 .notice { border-left: 4px solid var(--red); padding: .35rem 0 .35rem .8rem; margin: 1rem 0 0; }
 .notice.good { border-color: var(--marker); }
-#spoken { font-size: 1.35rem; line-height: 1.55; font-weight: 600; letter-spacing: -.01em; margin-top: 1rem; overflow-wrap: anywhere; }
+#spoken { font-size: 1.35rem; line-height: 1.55; font-weight: 600; letter-spacing: -.01em; margin-top: 1rem; overflow-wrap: anywhere; position: relative; max-height: 9.3em; overflow-y: auto; padding: 0 .15em; }
 #spoken span { padding: .05em .15em; margin: 0 -.15em; border-radius: .15em; color: var(--soft); }
 #spoken span.said { color: var(--ink); }
 #spoken span.now { background: var(--marker); color: var(--on-marker); }

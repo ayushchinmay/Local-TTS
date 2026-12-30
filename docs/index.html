@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#15171c" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%231b1e27'/><path d='M7 13v6M12 9v14M17 12v8M22 7v18' stroke='%23ffdf3d' stroke-width='3' stroke-linecap='round'/></svg>">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=documents">
 <script>
 // Threads need two headers that GitHub Pages can't send: sw.js adds them, from the second load on. So load twice.
 if (!window.crossOriginIsolated && window.isSecureContext && 'serviceWorker' in navigator) {
@@ -16,13 +16,13 @@ if (!window.crossOriginIsolated && window.isSecureContext && 'serviceWorker' in 
   window.noThreads = navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(again, () => true);
 } else sessionStorage.removeItem('reloaded');
 </script>
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=documents"></script>
 </head>
 <body>
 <main>
   <header>
     <h1>Local-<mark>TTS</mark></h1>
-    <p>Record one sentence, then type anything and hear yourself say it. The model runs on this device, so your recording never leaves it.</p>
+    <p>Read a sentence or a whole document aloud. Choose a built-in voice or record a sentence to use your own. Your text and recording stay on this device.</p>
   </header>
 
   <p id="problem" class="notice" role="alert" hidden></p>
@@ -98,14 +98,24 @@ if (!window.crossOriginIsolated && window.isSecureContext && 'serviceWorker' in 
         </select>
       </label>
     </div>
-    <label for="text">Text to read aloud</label>
-    <textarea id="text" rows="4" maxlength="1500" aria-describedby="delivery"></textarea>
-    <p id="delivery" class="figures">Leave a blank line for a longer pause.</p>
     <div class="row">
+      <label for="text">Text to read aloud</label>
+      <button id="open-text" class="link">Open .txt file</button>
+      <input id="document" type="file" accept=".txt,text/plain" hidden>
+    </div>
+    <textarea id="text" rows="7" spellcheck="false" placeholder="Paste a sentence or a whole document here." aria-describedby="count delivery"></textarea>
+    <p id="count" class="figures"></p>
+    <p id="delivery" class="figures">Leave a blank line for a longer pause.</p>
+    <div class="row playback">
       <button id="say" class="primary" disabled>Read it aloud</button>
+      <button id="pause" hidden>Pause</button>
       <a id="save" class="button" download="my-voice.wav" hidden>Save audio</a>
     </div>
-    <p id="spoken" aria-live="off" hidden></p>
+    <div id="reading" hidden>
+      <progress id="position" aria-label="Reading progress"></progress>
+      <div class="row figures"><span id="passage"></span><span id="elapsed"></span></div>
+    </div>
+    <div id="spoken" aria-live="off" hidden></div>
     <p id="status" class="figures" role="status"></p>
     <button id="forget" class="link" hidden></button>
   </section>

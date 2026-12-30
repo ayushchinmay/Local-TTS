@@ -23,6 +23,19 @@ test('long passages break at clauses and preserve every word', () => {
   assert.equal(ko.map(p => p.text).join(''), long);
 });
 
+test('a 3,033-word document keeps every word, paragraph break and the last sentence', () => {
+  const sentence = 'We walked down the hill and finally reached the sea.';
+  const paragraphs = Array(101).fill([sentence, sentence, sentence].join(' '));
+  const document = [...paragraphs, 'We arrived home.'].join('\r\n\r\n');
+  const words = document.split(/\s+/);
+  assert.equal(words.length, 3033);
+  const passages = phrasesOf(document, 'en');
+  assert.deepEqual(passages.flatMap(p => p.text.split(/\s+/)), words);
+  assert.ok(passages.every(p => p.text.length <= 210));
+  assert.equal(passages.filter(p => p.pause === 0.65).length, 101);
+  assert.equal(passages.at(-1).pause, 0);
+});
+
 test('a reference with long silences leaves room for breaths, including across frames', () => {
   const trim = limitSilence();
   const silence = new Float32Array(RATE);

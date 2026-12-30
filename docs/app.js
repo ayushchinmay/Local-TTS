@@ -1,4 +1,5 @@
 import { phrasesOf, RATE } from './speech.js';
+import { Player, recordingWav } from './player.js';
 import { cachedFile } from './model-files.js';
 
 const $ = (id) => document.getElementById(id);
@@ -160,11 +161,12 @@ function controls() {
   $('download').disabled = blocked;
   $('train').disabled = blocked || training || !take || !$('consent').checked;
   $('say').disabled = !loaded || training || !!recording;
+  $('text').readOnly = $('open-text').disabled = !!now;
   for (const id of ['voice', 'speed', 'speech-language']) $(id).disabled = training || !!now;
 }
-const context = () => {
+const context = (resume = true) => {
   const c = context.it ??= new AudioContext();
-  if (c.state !== 'running') c.resume();
+  if (resume && c.state !== 'running') c.resume();
   return c;
 };
 // iPhones mute web audio with the ring switch unless the page says it is playing media.
@@ -193,17 +195,6 @@ function drawWave(levels, live) {
 
 const peak = (pcm) => { let p = 0; for (const v of pcm) p = Math.max(p, Math.abs(v)); return p; };
 
-function wavOf(pieces, rate) {
-  const n = pieces.reduce((sum, p) => sum + p.length, 0), view = new DataView(new ArrayBuffer(44 + n * 2));
-  const tag = (at, s) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
-  tag(0, 'RIFF'); view.setUint32(4, 36 + n * 2, true); tag(8, 'WAVEfmt '); view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true);
-  view.setUint16(32, 2, true); view.setUint16(34, 16, true); tag(36, 'data'); view.setUint32(40, n * 2, true);
-  let at = 44;
-  for (const piece of pieces) for (const v of piece) { view.setInt16(at, Math.max(-1, Math.min(1, v)) * 32767, true); at += 2; }
-  return new Blob([view], { type: 'audio/wav' });
-}
-
 function setTake(samples, rate) {
   take = null;
   $('consent').checked = false;
@@ -217,7 +208,7 @@ function setTake(samples, rate) {
   take = { samples, rate, language: $('language').value };
   modelNote();
   URL.revokeObjectURL($('review').src);
-  $('review').src = URL.createObjectURL(wavOf([samples], rate));
+  $('review').src = URL.createObjectURL(recordingWav(samples, rate));
   show($('take'));
   show($('trained'), false);
   show($('stages'), false);
@@ -309,7 +300,7 @@ $('upload').onchange = async () => {
   if (!chosen) return;
   problem('');
   try {
-    const audio = await context().decodeAudioData(await chosen.arrayBuffer());
+    const audio = await context(false).decodeAudioData(await chosen.arrayBuffer());
     if (audio.duration > 20) return problem('That recording is longer than 20 seconds. Trim it to the clearest 5 to 8 seconds and upload it again.');
     const mono = new Float32Array(audio.length);
     for (let c = 0; c < audio.numberOfChannels; c++) audio.getChannelData(c).forEach((v, i) => { mono[i] += v / audio.numberOfChannels; });
@@ -453,82 +444,137 @@ $('forget').onclick = async () => {
 
 let runs = 0, now = null;
 
+const isExample = text => Object.values(LANGUAGES).some(l => l.text === text.trim());
+const readingLanguage = text => hojo() && /\p{Script=Han}/u.test(text) ? 'zh' : $('speech-language').value;
+
+function countText() {
+  const text = $('text').value;
+  const language = readingLanguage(text);
+  const characters = language === 'zh' || language === 'ko';
+  const count = characters ? (text.match(/[\p{L}\p{N}]/gu) || []).length
+    : text.split(/\s+/).filter(word => /[\p{L}\p{N}]/u.test(word)).length;
+  const unit = characters ? 'character' : 'word';
+  const rates = { zh: 250, ko: 320, en: hojo() ? 150 : 180 };
+  const perMinute = rates[language] ?? 150;
+  const minutes = count / (perMinute * Number($('speed').value));
+  $('count').textContent = count.toLocaleString('en') + ' ' + unit + (count === 1 ? '' : 's') +
+    (minutes >= 1 ? ' · About ' + Math.round(minutes) + ' min' : '');
+}
+
 function suggest() {
-  const typed = $('text').value.trim();
-  if (!typed || Object.values(LANGUAGES).some((l) => l.text === typed)) $('text').value = LANGUAGES[$('speech-language').value].text;
+  const typed = $('text').value;
+  if (!typed.trim() || isExample(typed)) $('text').value = LANGUAGES[$('speech-language').value].text;
+  countText();
 }
 $('speech-language').onchange = suggest;
+$('text').oninput = countText;
+$('speed').onchange = countText;
+$('open-text').onclick = () => $('document').click();
+$('document').onchange = async () => {
+  const [file] = $('document').files;
+  $('document').value = '';
+  if (!file || now) return;
+  problem('');
+  try {
+    if (!/\.txt$/i.test(file.name) && file.type !== 'text/plain') throw new Error();
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+    if (now) return;
+    if (text.includes('\0') || !text.trim()) throw new Error();
+    const typed = $('text').value;
+    if (typed.trim() && !isExample(typed) && !confirm('Replace the current text with this document?')) return;
+    $('text').value = text;
+    $('text').scrollTop = 0;
+    countText();
+  } catch { problem('Choose a plain text (.txt) file saved as UTF-8, or paste the text into the box.'); }
+};
 
-// Plays pieces as they are made. It waits at the start for as long as this device needs so as not to run dry.
-class Player {
-  constructor(expected) { this.c = context(); this.expected = expected; this.began = performance.now(); this.pieces = []; this.made = 0; this.map = []; this.waiting = []; this.nodes = new Set(); this.at = 0; }
-  push(pcm) {
-    this.first ??= performance.now();
-    this.pieces.push(pcm);
-    this.made += pcm.length / RATE;
-    this.waiting.push(pcm);
-    const took = (performance.now() - this.began) / 1000, speed = this.made / Math.max(took, 0.05);
-    const left = Math.max(0, this.expected - this.made);
-    if (this.playing || this.made > 0.35 + left * Math.max(0, 1.1 - speed)) this.flush();
-  }
-  flush() {
-    if (!this.playing) $('status').textContent = '';
-    this.playing = true;
-    for (const pcm of this.waiting.splice(0)) {
-      const buffer = this.c.createBuffer(1, pcm.length, RATE), node = this.c.createBufferSource();
-      buffer.copyToChannel(pcm, 0);
-      node.buffer = buffer;
-      node.connect(this.c.destination);
-      const when = Math.max(this.at, this.c.currentTime + (this.at ? 0.02 : 0.08));
-      node.start(when);
-      this.map.push({ when, offset: this.scheduled || 0, length: buffer.duration });
-      this.scheduled = (this.scheduled || 0) + buffer.duration;
-      this.at = when + buffer.duration;
-      this.nodes.add(node);
-      node.onended = () => this.nodes.delete(node);
-    }
-  }
-  position() {   // in seconds of speech
-    const t = this.c.currentTime;
-    let p = 0;
-    for (const { when, offset, length } of this.map) if (t >= when) p = offset + Math.min(length, t - when);
-    return p;
-  }
-  over() { return this.c.currentTime >= this.at; }
-  stop() { this.nodes.forEach((n) => { n.onended = null; n.stop(); }); this.nodes.clear(); }
+function clock(seconds) {
+  const whole = Math.floor(seconds);
+  return Math.floor(whole / 60) + ':' + String(whole % 60).padStart(2, '0');
+}
+
+function duration(seconds) {
+  if (seconds < 60) return seconds.toFixed(1) + ' seconds';
+  const rounded = Math.round(seconds);
+  return `${Math.floor(rounded / 60)} min ${rounded % 60} s`;
 }
 
 listeners.sentence = ({ run }) => {
   if (now?.run !== run) return;
-  now.base = now.player.made;
-  if (now.words.at(-1)?.end === Infinity) now.words.at(-1).end = now.base;
+  const base = now.player.made;
+  if (now.words.at(-1)?.end === Infinity) now.words.at(-1).end = base;
+  now.starts.push(base);
+  now.line = document.createElement('div');
+  $('spoken').append(now.line);
+  $('status').textContent = now.total > 1 ? `Generating passage ${now.starts.length} of ${now.total}…` : 'Generating audio…';
 };
 listeners.audio = ({ run, pcm }) => { if (now?.run === run) now.player.push(pcm); };
 listeners.word = ({ run, word, start, end }) => {
   if (now?.run !== run) return;
   const span = document.createElement('span');
   span.textContent = word;
-  $('spoken').append(span, ' ');
-  now.words.push({ span, start: now.base + start, end: now.base + end });
+  now.line.append(span, ' ');
+  const base = now.starts.at(-1);
+  now.words.push({ span, start: base + start, end: base + end });
 };
 
-function follow(mineNow) {
-  if (now !== mineNow) return;
-  const p = now.player.playing ? now.player.position() : -1;
-  for (const { span, start, end } of now.words) span.className = p < start ? '' : p < end ? 'now' : 'said';
-  if (now.finished && now.player.over()) return endSpeaking();
-  requestAnimationFrame(() => follow(mineNow));
+// The worker can be many paragraphs ahead of playback. Advance each word only once.
+function highlight(it, p) {
+  const { words } = it;
+  while (it.index < words.length && p >= words[it.index].end) {
+    words[it.index++].span.className = 'said';
+  }
+  const word = words[it.index];
+  if (!word || p < word.start || word.span.className === 'now') return;
+  word.span.className = 'now';
+  const box = $('spoken');
+  const top = word.span.offsetTop, bottom = top + word.span.offsetHeight;
+  if (top < box.scrollTop || bottom > box.scrollTop + box.clientHeight) {
+    const line = parseFloat(getComputedStyle(box).lineHeight);
+    box.scrollTop = Math.max(0, (Math.round(top / line) - 1) * line);
+  }
 }
 
+function follow(it) {
+  if (now !== it) return;
+  const { player, starts, total } = it;
+  const p = player.position();
+  if (player.playing && !player.paused) {
+    highlight(it, p);
+    while (it.part + 1 < starts.length && p >= starts[it.part + 1]) it.part++;
+  }
+  const buffering = !player.playing || (!player.finished && p >= player.made);
+  const label = player.paused ? 'Paused' : buffering ? 'Buffering' : 'Reading';
+  const passage = label + (total > 1 ? ` · Passage ${it.part + 1} of ${total}` : '');
+  const elapsed = clock(p) + (player.finished ? ' / ' + clock(player.made) : '');
+  if ($('passage').textContent !== passage) $('passage').textContent = passage;
+  if ($('elapsed').textContent !== elapsed) $('elapsed').textContent = elapsed;
+  const end = starts[it.part + 1] ?? (player.finished ? player.made : null);
+  const fraction = end > starts[it.part] ? (p - starts[it.part]) / (end - starts[it.part]) : 0;
+  const progress = (it.part + fraction) / total;
+  if ($('position').value !== progress) $('position').value = progress;
+  if (player.over()) return endSpeaking();
+  requestAnimationFrame(() => follow(it));
+}
+
+$('pause').onclick = () => {
+  if (!now) return;
+  now.player.togglePause();
+  $('pause').textContent = now.player.paused ? 'Resume' : 'Pause';
+};
+
 function endSpeaking() {
-  now?.words.forEach(({ span }) => { span.className = 'said'; });
+  const current = now.words[now.index];
+  if (current) current.span.className = 'said';
   now = null;
   $('say').textContent = 'Read it aloud';
+  show($('pause'), false);
+  show($('reading'), false);
   controls();
 }
 function stopSpeaking() {
   if (!now) return;
-  worker.postMessage({ type: 'stop', run: now.run });
+  worker?.postMessage({ type: 'stop', run: now.run });
   now.player.stop();
   endSpeaking();
   $('status').textContent = '';
@@ -547,36 +593,36 @@ function clearOutput() {
 $('say').onclick = async () => {
   if (now) return stopSpeaking();
   const text = $('text').value;
-  const language = hojo() && /\p{Script=Han}/u.test(text) ? 'zh' : $('speech-language').value;
+  const language = readingLanguage(text);
   const phrases = phrasesOf(text, language);
   if (!phrases.length) return $('text').focus();
   const speed = Number($('speed').value);
   problem('');
+  clearOutput();
   $('review').pause();
   session('playback');
   const letters = phrases.reduce((n, p) => n + p.text.length, 0);
-  const player = new Player(letters * (language === 'zh' ? 0.23 : language === 'ko' ? 0.16 : 0.065) / speed);
-  const it = now = { run: ++runs, player, words: [], base: 0, finished: false };
+  const player = new Player(context(), letters * (language === 'zh' ? 0.23 : language === 'ko' ? 0.16 : 0.065) / speed);
+  const it = now = { run: ++runs, player, words: [], index: 0, starts: [], part: 0, total: phrases.length };
   controls();
   $('say').textContent = 'Stop';
+  $('pause').textContent = 'Pause';
+  show($('pause'));
   $('status').textContent = 'Getting ready to speak…';
-  $('spoken').replaceChildren();
   show($('spoken'));
-  show($('save'), false);
+  show($('reading'));
+  follow(it);
   try {
     await useVoice(it);
     if (now !== it) return;
     player.began = performance.now();
-    follow(it);
     const { ms } = await ask('speak', { run: it.run, phrases, language, speed });
     if (now !== it) return;
     if (!player.made) throw new Error('The model returned no speech. Try a different sentence.');
-    player.flush();
-    it.finished = true;
-    $('status').textContent = `${model.name} · ${player.made.toFixed(1)} seconds at ${speed}× speed, made on this device in ${(ms / 1000).toFixed(1)} seconds.`;
-    URL.revokeObjectURL($('save').href);
+    const file = player.finish();
+    $('status').textContent = `${model.name} · ${duration(player.made)} at ${speed}× speed, made on this device in ${duration(ms / 1000)}.`;
     $('save').download = `my-voice-${$('model').value}.wav`;
-    $('save').href = URL.createObjectURL(wavOf(player.pieces, RATE));
+    $('save').href = URL.createObjectURL(file);
     show($('save'));
   } catch (error) {
     if (now !== it) return;

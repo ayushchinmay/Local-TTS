@@ -56,6 +56,30 @@ def check(page, args):
         if page.inner_text("#say") == "Stop":
             page.click("#say")
 
+    def start_document():
+        sentence = "We walked down the hill and finally reached the sea."
+        text = "\n\n".join([" ".join([sentence] * 3)] * 101 + ["We arrived home."])
+        assert len(text.split()) == 3033
+        page.fill("#text", text)
+        assert page.input_value("#text") == text and "3,033 words" in page.inner_text("#count")
+        page.fill("#text", "")
+        page.set_input_files("#document", {"name": "reading.txt", "mimeType": "text/plain", "buffer": text.encode()})
+        wait("el('count').textContent.includes('3,033 words')")
+        assert page.input_value("#text") == text
+        page.click("#say")
+        wait("el('elapsed').textContent === '0:01'")
+        page.click("#pause")
+        wait("el('passage').textContent.startsWith('Paused')")
+        assert page.is_disabled("#open-text") and page.inner_text("#pause") == "Resume"
+        position = page.inner_text("#elapsed")
+        page.wait_for_timeout(1200)
+        assert page.inner_text("#elapsed") == position
+        page.click("#pause")
+        wait(f"el('elapsed').textContent !== '{position}'")
+        page.click("#say")
+        assert page.is_hidden("#reading") and page.is_hidden("#pause")
+        assert page.input_value("#text") == text and page.is_editable("#text")
+
     def clone():
         assert page.is_visible("#take") and page.is_disabled("#train")
         page.check("#consent")
@@ -69,6 +93,7 @@ def check(page, args):
     assert page.input_value("#model") == "neutts"
     assert page.locator("#model option").all_text_contents() == ["NeuTTS Mini 1", "Hojo-TTS-Light V2"]
     select("neutts")
+    start_document()
     speak()
     if args.clip:
         page.set_input_files("#upload", args.clip)
@@ -78,6 +103,7 @@ def check(page, args):
     assert not any("/models/hojo/" in url for _, url in requests)
     select("hojo")
     assert page.input_value("#voice") == "amelia" and page.is_hidden("#words")
+    start_document()
     page.select_option("#voice", "oscar")
     page.select_option("#speed", "0.95")
     speak()

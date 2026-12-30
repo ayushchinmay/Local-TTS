@@ -27,6 +27,21 @@ Its language menu changes the example and sentence splitting. It does not transl
 A blank line adds a longer pause. **Speaking speed** adjusts playback and the saved WAV together,
 preserving pitch. Both engines infer emphasis from the text and reference. Readings can vary.
 
+## Read a document
+
+1. Load a model and choose a voice. Under **Make it speak**, paste the whole document or choose
+   **Open .txt file** for a UTF-8 plain text file. For Word and PDF documents, copy the text.
+2. Check the word count and rough reading time. A 3,033-word document fits in one reading.
+   Choose **Read it aloud** once. The app splits the text into short passages and plays them in order.
+3. Use **Pause** and **Resume** to keep your place. Speech generation continues while playback is
+   paused. The progress bar follows playback, and the message below the text tracks generation.
+4. When all passages are ready, **Save audio** downloads one WAV. You can save before playback ends.
+   Keep this tab open until the download finishes. **Stop** cancels any remaining generation, and
+   switching models clears the current output.
+
+The document stays in the tab. The app does not save your text or position when you close it.
+Long readings use more memory. Each minute of the final 24 kHz mono WAV takes about 2.9 MB.
+
 ### Returning visitors
 
 Hojo replaces Pocket TTS. A saved Pocket voice is incompatible with Hojo. Record or upload a
@@ -53,7 +68,8 @@ using the button at the bottom of the page. This leaves NeuTTS and Hojo voices u
   saved voices and downloads.
 - `docs/speech.js` groups short sentences for context and bounds long requests. `docs/worker-api.js`
   accounts for existing silence before adding pauses. A streaming overlap-add algorithm adjusts
-  speed. The same 24 kHz samples go to Web Audio and the WAV writer.
+  speed. `docs/player.js` stores the result as 16-bit PCM, queues about eight seconds of Web Audio
+  at a time and builds the WAV from the same samples. Playback can start while the rest is generated.
 
 Use a current browser with WebAssembly SIMD. The two-model flow has been tested in desktop Edge.
 Hojo expands weights in memory during inference and may be slow on phones. In-app browsers can
@@ -67,12 +83,13 @@ Then open http://localhost:8123.
 
 ## Checks
 
-Run the tokenizer, model integrity, voice, phrase, silence and tempo tests with Node 24.
+Run the tokenizer, model integrity, voice, document splitting, tempo and playback tests with Node 24.
 
-    node --test engine/speech.test.mjs engine/hojo.test.mjs
+    node --test engine/speech.test.mjs engine/hojo.test.mjs engine/player.test.mjs
 
 The optional browser test uses a fresh Chromium profile, serves the site on loopback, loads the real
-models and checks English and Mandarin playback, WAV export, model switching and cache reuse. With a permitted English
+models and checks 3,033-word input, pause and resume, English and Mandarin playback, WAV export,
+model switching and cache reuse. With a permitted English
 clip and transcript it also tests cloning, persistence and deletion. Add `--channel msedge` to use installed Edge.
 
     python -m pip install playwright
