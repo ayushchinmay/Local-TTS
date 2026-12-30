@@ -1,3 +1,5 @@
+import { phrasesOf, RATE } from './speech.js';
+
 const $ = (id) => document.getElementById(id);
 const show = (element, on = true) => { element.hidden = !on; };
 
@@ -7,7 +9,7 @@ const LANGUAGES = {
     'The morning train was late again, so I bought a coffee, sat by the window and watched the rain.',
     'My neighbour grows tomatoes on her balcony, and every August she leaves a bag of them at our door.',
     'We took the wrong road out of town, but it led us to the best little bakery I have ever found.'],
-    text: "Hello! I recorded one short sentence, and now my phone can read anything in my voice. It cost me $0 and took about 2 minutes." },
+    text: "Wait, did you hear that? I thought it was the rain. Then, just for a second, the whole room went quiet." },
   fr: { name: 'Français', scripts: ["Le train du matin était encore en retard, alors j'ai pris un café et j'ai regardé la pluie tomber."],
     text: "Bonjour ! J'ai enregistré une seule phrase, et mon téléphone peut maintenant tout lire avec ma voix." },
   de: { name: 'Deutsch', scripts: ['Der Zug am Morgen kam wieder zu spät, also holte ich mir einen Kaffee und schaute in den Regen.'],
@@ -21,10 +23,25 @@ const LANGUAGES = {
   ko: { name: '한국어', scripts: ['아침 기차가 또 늦어서 커피를 한 잔 사 들고 창가에 앉아 비가 내리는 모습을 바라보았습니다.'],
     text: '안녕하세요! 문장 하나만 녹음했는데, 이제 제 휴대폰이 제 목소리로 글을 읽어 줍니다.' },
 };
-const BUILT_IN = {
-  amelia: { name: 'Amelia', language: 'en', transcript: 'It is part of the National Underground Railroad Network' },
-  oscar: { name: 'Oscar', language: 'en', transcript: 'Bitcoin mining can be done with graphics cards' },
+const MODELS = {
+  neutts: {
+    name: 'NeuTTS Mini 1', worker: 'engine-worker.js', shelf: 'my-voice', downloaded: 'downloaded',
+    note: 'Seven languages and word highlighting. The 128 MB model includes voice cloning.',
+    voices: {
+      amelia: { name: 'Amelia', language: 'en', transcript: 'It is part of the National Underground Railroad Network' },
+      oscar: { name: 'Oscar', language: 'en', transcript: 'Bitcoin mining can be done with graphics cards' },
+    },
+  },
+  pocket: {
+    name: 'Pocket TTS', worker: 'pocket-worker.js', shelf: 'my-voice-pocket-en-v1', downloaded: 'downloaded-pocket-en-v1',
+    note: 'English with adjustable voice variation. About 193 MB to speak and 39 MB more to clone a voice. Model files come from Hugging Face.',
+    voices: { alba: { name: 'Alba' }, anna: { name: 'Anna' }, michael: { name: 'Michael' } },
+  },
 };
+let model, training = false, loaded = false;
+const pocket = () => model === MODELS.pocket;
+function pref(key) { try { return localStorage.getItem(key); } catch { return null; } }
+function remember(key, value) { try { localStorage.setItem(key, value); } catch { /* private window */ } }
 const LONGEST = 15, SHORTEST = 3;   // seconds of recording
 
 function problem(message) {
@@ -44,8 +61,24 @@ function ask(type, args = {}, transfer = []) {
   return new Promise((resolve, reject) => replies.set(id, { resolve, reject }));
 }
 
+function releaseWorker() {
+  if (worker) {
+    worker.onmessage = worker.onerror = null;
+    worker.terminate();
+    worker = null;
+  }
+  for (const { reject } of replies.values()) reject(new DOMException('Model switched', 'AbortError'));
+  replies.clear();
+  ready = inUse = null;
+  loaded = false;
+  show($('loading'), false);
+  show($('model-ready'), false);
+  show($('download'));
+  controls();
+}
+
 function startWorker() {
-  worker = new Worker('engine-worker.js', { type: 'module' });
+  worker = new Worker(model.worker, { type: 'module' });
   worker.onmessage = ({ data }) => {
     if (data.type !== 'reply') return listeners[data.type]?.(data);
     const { resolve, reject } = replies.get(data.id);
@@ -54,9 +87,11 @@ function startWorker() {
   };
   worker.onerror = (event) => {
     event.preventDefault?.();
-    const error = new Error(`The engine stopped${event.message ? `: ${event.message}` : ''}. Reload the page to try again.`);
+    const error = new Error(`${model.name} stopped. ${event.message || 'Check your connection or free some memory and try again.'}`);
     replies.forEach(({ reject }) => reject(error));
     replies.clear();
+    stopSpeaking();
+    releaseWorker();
     problem(error.message);
   };
 }
@@ -68,41 +103,62 @@ const megabytes = (n) => `${Math.round(n / 1e6)} MB`;
 listeners.progress = ({ loaded, total }) => {
   $('bar').value = loaded / total;
   $('loaded').textContent = `${megabytes(loaded)} of ${megabytes(total)}`;
+  if ($('listen').className === 'now') $('listen').textContent = `Loading the voice encoder · ${$('loaded').textContent}`;
 };
 listeners.starting = () => {
   $('bar').removeAttribute('value');
   $('loaded').textContent = 'Starting the model…';
+  $('listen').textContent = 'Learn the voice from your recording';
 };
 
 function getModel() {
-  return ready ??= (async () => {
+  if (ready) return ready;
+  const selected = model;
+  return ready = Promise.resolve().then(async () => {
+    if (model !== selected) return;
     problem('');
     show($('download'), false);
     show($('loading'));
+    $('bar').value = 0;
+    $('loaded').textContent = `Loading ${model.name}…`;
     try {
       if (!worker) startWorker();
       await ask('load', { threads });
-      localStorage.setItem('downloaded', '1');
-      navigator.storage?.persist?.();
+      loaded = true;
+      remember(model.downloaded, '1');
+      navigator.storage?.persist?.().catch(() => {});
       show($('loading'), false);
-      $('get-title').textContent = 'The voice model is ready';
-      $('get-note').textContent = 'It is kept on this device for next time.';
-      $('say').disabled = false;
+      $('model-ready').textContent = `${model.name} is ready on this device.`;
+      show($('model-ready'));
+      controls();
     } catch (error) {
-      ready = null;
-      $('bar').value = 0;
-      show($('loading'), false);
-      show($('download'));
-      problem(error.message);
+      if (error.name !== 'AbortError' && selected === model) {
+        releaseWorker();
+        problem(error.message);
+      }
       throw error;
     }
-  })();
+  });
 }
 $('download').onclick = () => getModel().catch(() => {});
 
 // ---- recording ----
 
 let take = null, recording = null, script = 0;
+function controls() {
+  const blocked = !pocket() && !window.crossOriginIsolated;
+  $('model').disabled = training || !!recording;
+  $('mic').disabled = training;
+  for (const id of ['pick', 'own', 'other', 'language', 'consent', 'transcript', 'forget']) {
+    $(id).disabled = training || !!recording;
+  }
+  $('language').disabled ||= pocket();
+  $('download').disabled = blocked;
+  $('train').disabled = blocked || training || !take || !$('consent').checked;
+  $('say').disabled = !loaded || training || !!recording;
+  for (const id of ['voice', 'speed', 'variation', 'speech-language']) $(id).disabled = training || !!now;
+  $('speech-language').disabled ||= pocket();
+}
 const context = () => {
   const c = context.it ??= new AudioContext();
   if (c.state !== 'running') c.resume();
@@ -146,18 +202,23 @@ function wavOf(pieces, rate) {
 }
 
 function setTake(samples, rate) {
+  take = null;
+  $('consent').checked = false;
+  show($('take'), false);
   const seconds = samples.length / rate, size = Math.ceil(rate / 50), levels = [];
   for (let i = 0; i < samples.length; i += size) levels.push(peak(samples.subarray(i, i + size)));
   drawWave(levels, false);
   $('clock').textContent = `${seconds.toFixed(1)} s`;
   if (seconds < SHORTEST) return problem('That was too short. Read the whole sentence aloud, then stop the recording.');
   if (peak(samples) < 0.02) return problem('That was almost silent. Check that the right microphone is on, move closer and try again.');
-  take = { samples, rate };
+  take = { samples, rate, language: $('language').value };
+  modelNote();
   URL.revokeObjectURL($('review').src);
   $('review').src = URL.createObjectURL(wavOf([samples], rate));
   show($('take'));
   show($('trained'), false);
   show($('stages'), false);
+  controls();
 }
 
 async function startRecording() {
@@ -191,6 +252,7 @@ async function startRecording() {
     const all = new Float32Array(samples);
     pieces.reduce((at, p) => (all.set(p, at), at + p.length), 0);
     setTake(all, c.sampleRate);
+    controls();
   } };
   node.port.onmessage = ({ data }) => {
     pieces.push(data);
@@ -211,26 +273,32 @@ async function startRecording() {
   show($('trained'), false);
   $('mic').classList.add('on');
   $('mic').lastElementChild.textContent = 'Stop recording';
+  controls();
 }
 $('mic').onclick = () => (recording ? recording.stop() : startRecording());
 
-const ownWords = () => !$('words').hidden;
+const ownWords = () => $('script').hidden;
 function setScript() {
   const { scripts } = LANGUAGES[$('language').value];
   $('script').textContent = scripts[script % scripts.length];
   show($('other'), scripts.length > 1 && !ownWords());
 }
-function useOwnWords(on, text = '') {
-  show($('words'), on);
+function useOwnWords(on) {
+  show($('words'), on && !pocket());
   show($('script'), !on);
-  $('how').textContent = on ? 'Speak for 5 to 8 seconds, and write down exactly what is said:' : 'Somewhere quiet, read this aloud the way you normally talk:';
+  $('how').textContent = !on ? 'Read this aloud with the rhythm and expression you want to hear.'
+    : pocket() ? 'Speak naturally in English for 5 to 8 seconds. No transcript needed.'
+    : 'Speak for 5 to 8 seconds and write down exactly what you said.';
   $('own').textContent = on ? 'Read a sentence instead' : 'Use my own words';
-  if (on) $('transcript').value = text;
   setScript();
 }
 $('own').onclick = () => useOwnWords(!ownWords());
 $('other').onclick = () => { script++; setScript(); };
-$('language').onchange = () => { script = 0; setScript(); };
+$('language').onchange = () => {
+  if (take) take.language = $('language').value;
+  script = 0;
+  setScript();
+};
 $('pick').onclick = () => $('upload').click();
 $('upload').onchange = async () => {
   const [chosen] = $('upload').files;
@@ -242,11 +310,12 @@ $('upload').onchange = async () => {
     if (audio.duration > 20) return problem('That recording is longer than 20 seconds. Trim it to the clearest 5 to 8 seconds and upload it again.');
     const mono = new Float32Array(audio.length);
     for (let c = 0; c < audio.numberOfChannels; c++) audio.getChannelData(c).forEach((v, i) => { mono[i] += v / audio.numberOfChannels; });
-    if (!ownWords()) useOwnWords(true);
+    $('transcript').value = '';
+    useOwnWords(true);
     setTake(mono, audio.sampleRate);
   } catch { problem("This browser can't read that file. Try a WAV, MP3 or M4A recording."); }
 };
-$('consent').onchange = () => { $('train').disabled = !$('consent').checked; };
+$('consent').onchange = controls;
 
 // ---- training: the model encodes the recording once, and the result is the voice ----
 
@@ -261,82 +330,124 @@ const stage = (name) => {
 const WARNINGS = [[1, 'There was under 3 seconds of speech, so it may sound less like you.'], [2, 'The recording is long, so speech will start more slowly.'],
   [4, 'There may be a noise right at the start or end.'], [8, 'Some words may not match the text.']];
 
+// Pocket's encoder expects mono 24 kHz. Use the browser's band-limited resampler.
+async function samplesForModel({ samples, rate }) {
+  if (!pocket() || rate === RATE) return { samples: samples.slice(), rate };
+  const offline = new OfflineAudioContext(1, Math.ceil(samples.length * RATE / rate), RATE);
+  const source = offline.createBufferSource();
+  source.buffer = offline.createBuffer(1, samples.length, rate);
+  source.buffer.copyToChannel(samples, 0);
+  source.connect(offline.destination);
+  source.start();
+  return { samples: (await offline.startRendering()).getChannelData(0).slice(), rate: RATE };
+}
+
 $('train').onclick = async () => {
-  const transcript = ownWords() ? $('transcript').value.trim() : $('script').textContent, language = $('language').value;
-  if (!transcript) { problem('Write down every word said in the recording: the model needs both.'); return $('transcript').focus(); }
+  if (!take || !$('consent').checked || training) return;
+  const language = $('language').value;
+  const transcript = pocket() ? '' : ownWords() ? $('transcript').value.trim() : $('script').textContent;
+  if (!pocket() && !transcript) { problem('Write down every word said in the recording for NeuTTS.'); return $('transcript').focus(); }
   problem('');
-  stopSpeaking();
+  clearOutput();
   $('review').pause();
-  $('train').disabled = $('mic').disabled = true;
+  training = true;
+  controls();
   show($('trained'), false);
   show($('stages'));
   try {
     stage('wait');
     await getModel();
     stage('listen');
-    const samples = take.samples.slice();
-    const { voice: bytes, warnings, ms } = await ask('clone', { samples, rate: take.rate, transcript, language }, [samples.buffer]);
+    const { samples, rate } = await samplesForModel(take);
+    const { voice: bytes, warnings, ms } = await ask('clone', { samples, rate, transcript, language }, [samples.buffer]);
     stage('ready');
-    mine = { bytes, transcript, language };
-    await keepMine();
-    inUse = null;
+    await ask('voice', { bytes, transcript, language });
+    inUse = 'mine';
+    model.mine = { bytes, transcript, language };
+    modelNote();
+    const saved = await keepMine(model);
     listVoices('mine');
     $('speech-language').value = language;
     suggest();
-    await useVoice();
     stage('');
     const advice = WARNINGS.filter(([bit]) => warnings & bit).map(([, text]) => text);
-    $('trained').textContent = [`Your voice is ready. Training took ${(ms / 1000).toFixed(1)} seconds.`, ...advice, ...(advice.length ? ['Recording again may help.'] : [])].join(' ');
+    $('trained').textContent = [`Your ${model.name} voice is ready. Training took ${(ms / 1000).toFixed(1)} seconds.`,
+      ...(saved ? [] : ['This voice is available only until you close the tab.']), ...advice, ...(advice.length ? ['Recording again may help.'] : [])].join(' ');
     show($('trained'));
     $('speak').scrollIntoView({ block: 'start', behavior: 'smooth' });
   } catch (error) {
     show($('stages'), false);
     problem(error.message);
   }
-  $('mic').disabled = false;
-  $('train').disabled = !$('consent').checked;
+  training = false;
+  controls();
 };
 
 // ---- voices: mine stays on this device ----
 
-let mine = null, inUse = null;
-const SHELF = 'my-voice';
+let inUse = null;
 
-async function keepMine() {
-  try { await (await caches.open(SHELF)).put('voice', new Response(new Blob([mine.bytes]), { headers: { 'x-voice': encodeURIComponent(JSON.stringify({ transcript: mine.transcript, language: mine.language })) } })); } catch { /* used for this visit only */ }
-}
-async function findMine() {
+async function keepMine({ shelf, mine }) {
   try {
-    const kept = await (await caches.open(SHELF)).match('voice');
-    if (kept) mine = { bytes: new Uint8Array(await kept.arrayBuffer()), ...JSON.parse(decodeURIComponent(kept.headers.get('x-voice'))) };
+    const metadata = encodeURIComponent(JSON.stringify({ transcript: mine.transcript, language: mine.language }));
+    await (await caches.open(shelf)).put('voice', new Response(new Blob([mine.bytes]), { headers: { 'x-voice': metadata } }));
+    return true;
+  } catch { return false; }
+}
+async function findMine(engine) {
+  try {
+    const kept = await (await caches.open(engine.shelf)).match('voice');
+    if (kept) engine.mine = { bytes: new Uint8Array(await kept.arrayBuffer()), ...JSON.parse(decodeURIComponent(kept.headers.get('x-voice'))) };
   } catch { /* nothing kept */ }
 }
-function listVoices(chosen) {
-  $('voice').replaceChildren(...(mine ? [new Option('My voice', 'mine')] : []), ...Object.entries(BUILT_IN).map(([id, v]) => new Option(v.name, id)));
+function listVoices(chosen = model.mine ? 'mine' : Object.keys(model.voices)[0]) {
+  $('voice').replaceChildren(...(model.mine ? [new Option('My voice', 'mine')] : []),
+    ...Object.entries(model.voices).map(([id, v]) => new Option(v.name, id)));
   $('voice').value = chosen;
-  show($('forget'), !!mine);
+  $('forget').textContent = `Delete my ${model.name} voice from this device`;
+  show($('forget'), !!model.mine);
 }
-async function useVoice() {
+async function useVoice(it) {
   const id = $('voice').value;
   if (inUse === id) return;
-  const voice = id === 'mine' ? mine : BUILT_IN[id];
-  voice.bytes ??= new Uint8Array(await (await fetch(`voices/${id}.mtv`)).arrayBuffer());
-  await ask('voice', { bytes: voice.bytes, transcript: voice.transcript, language: voice.language });
-  inUse = id;
+  const engine = worker;
+  const voice = id === 'mine' ? model.mine : model.voices[id];
+  if (!pocket() && !voice.bytes) {
+    const response = await fetch(`voices/${id}.mtv`);
+    if (!response.ok) throw new Error(`Could not load ${voice.name}. Try again.`);
+    voice.bytes = new Uint8Array(await response.arrayBuffer());
+  }
+  if (worker !== engine || now !== it) return;
+  await ask('voice', { name: id, bytes: voice.bytes, transcript: voice.transcript, language: voice.language });
+  if (worker === engine) inUse = id;
 }
 $('forget').onclick = async () => {
-  stopSpeaking();
-  await caches.delete(SHELF);
-  mine = null;
-  if (inUse === 'mine') inUse = null;
-  listVoices('amelia');
+  const selected = model;
+  clearOutput();
+  try { await caches.delete(selected.shelf); }
+  catch { return problem('The browser could not delete the saved voice. Try clearing site data.'); }
+  selected.mine = null;
+  if (selected !== model) return;
+  const reload = loaded;
+  releaseWorker();
+  listVoices();
+  $('review').pause();
+  URL.revokeObjectURL($('review').src);
+  $('review').removeAttribute('src');
+  take = null;
+  $('consent').checked = false;
+  $('transcript').value = $('clock').textContent = '';
+  drawWave([], false);
+  show($('take'), false);
+  show($('stages'), false);
   show($('trained'), false);
-  $('status').textContent = 'Your voice was deleted from this device.';
+  modelNote();
+  $('status').textContent = `Your ${model.name} voice was deleted from this device.`;
+  if (reload) getModel().catch(() => {});
 };
 
 // ---- speaking ----
 
-const RATE = 24000;
 let runs = 0, now = null;
 
 function suggest() {
@@ -344,25 +455,6 @@ function suggest() {
   if (!typed || Object.values(LANGUAGES).some((l) => l.text === typed)) $('text').value = LANGUAGES[$('speech-language').value].text;
 }
 $('speech-language').onchange = suggest;
-
-// One request speaks at most 30 s, so go sentence by sentence: that also starts sooner.
-function sentencesOf(text, language) {
-  const split = (s, by) => [...new Intl.Segmenter(language, { granularity: by }).segment(s)].map((x) => x.segment);
-  const out = [];
-  for (const paragraph of text.split(/\n+/)) {
-    const sentences = 'Segmenter' in Intl ? split(paragraph, 'sentence') : paragraph.match(/[^.!?…]+[.!?…]*\s*/g) || [];
-    for (let s of sentences) {
-      while (s.length > 260) {
-        const cut = Math.max(s.lastIndexOf(', ', 240), s.lastIndexOf('; ', 240)), at = cut > 80 ? cut + 1 : (s.lastIndexOf(' ', 240) + 1 || 240);
-        out.push(s.slice(0, at));
-        s = s.slice(at);
-      }
-      // a word or two on their own sound clipped: join them to what came before
-      if (out.length && s.trim().length < 12 && out.at(-1).length < 200) out[out.length - 1] += s; else out.push(s);
-    }
-  }
-  return out.map((s) => s.trim()).filter((s) => /[\p{L}\p{N}]/u.test(s));
-}
 
 // Plays pieces as they are made. It waits at the start for as long as this device needs so as not to run dry.
 class Player {
@@ -403,7 +495,11 @@ class Player {
   stop() { this.nodes.forEach((n) => { n.onended = null; n.stop(); }); this.nodes.clear(); }
 }
 
-listeners.sentence = ({ run }) => { if (now?.run === run) now.base = now.player.made; };
+listeners.sentence = ({ run }) => {
+  if (now?.run !== run) return;
+  now.base = now.player.made;
+  if (now.words.at(-1)?.end === Infinity) now.words.at(-1).end = now.base;
+};
 listeners.audio = ({ run, pcm }) => { if (now?.run === run) now.player.push(pcm); };
 listeners.word = ({ run, word, start, end }) => {
   if (now?.run !== run) return;
@@ -425,6 +521,7 @@ function endSpeaking() {
   now?.words.forEach(({ span }) => { span.className = 'said'; });
   now = null;
   $('say').textContent = 'Read it aloud';
+  controls();
 }
 function stopSpeaking() {
   if (!now) return;
@@ -434,36 +531,52 @@ function stopSpeaking() {
   $('status').textContent = '';
 }
 
+function clearOutput() {
+  stopSpeaking();
+  $('status').textContent = '';
+  $('spoken').replaceChildren();
+  show($('spoken'), false);
+  URL.revokeObjectURL($('save').href);
+  $('save').removeAttribute('href');
+  show($('save'), false);
+}
+
 $('say').onclick = async () => {
   if (now) return stopSpeaking();
-  const language = $('speech-language').value, sentences = sentencesOf($('text').value, language);
-  if (!sentences.length) return $('text').focus();
+  const language = $('speech-language').value, phrases = phrasesOf($('text').value, language);
+  if (!phrases.length) return $('text').focus();
+  const speed = Number($('speed').value), temperature = Number($('variation').value);
   problem('');
   $('review').pause();
   session('playback');
-  const letters = sentences.join(' ').length, player = new Player(letters * (language === 'ko' ? 0.16 : 0.065));
+  const letters = phrases.reduce((n, p) => n + p.text.length, 0);
+  const player = new Player(letters * (language === 'ko' ? 0.16 : 0.065) / speed);
   const it = now = { run: ++runs, player, words: [], base: 0, finished: false };
+  controls();
   $('say').textContent = 'Stop';
   $('status').textContent = 'Getting ready to speak…';
   $('spoken').replaceChildren();
   show($('spoken'));
   show($('save'), false);
   try {
-    await useVoice();
+    await useVoice(it);
     if (now !== it) return;
     player.began = performance.now();
     follow(it);
-    const { ms } = await ask('speak', { run: it.run, sentences, language });
+    const { ms } = await ask('speak', { run: it.run, phrases, language, speed, temperature });
     if (now !== it) return;
+    if (!player.made) throw new Error('The model returned no speech. Try a different sentence.');
     player.flush();
     it.finished = true;
-    const speed = player.made / (ms / 1000);
-    $('status').textContent = `${player.made.toFixed(1)} seconds of speech, made on this device in ${(ms / 1000).toFixed(1)} seconds (${speed.toFixed(1)} times real time).`;
+    $('status').textContent = `${model.name} · ${player.made.toFixed(1)} seconds at ${speed}× speed, made on this device in ${(ms / 1000).toFixed(1)} seconds.`;
     URL.revokeObjectURL($('save').href);
+    $('save').download = `my-voice-${$('model').value}.wav`;
     $('save').href = URL.createObjectURL(wavOf(player.pieces, RATE));
     show($('save'));
   } catch (error) {
-    if (now === it) { player.stop(); endSpeaking(); }
+    if (now !== it) return;
+    player.stop();
+    endSpeaking();
     $('status').textContent = '';
     problem(error.message);
   }
@@ -471,21 +584,60 @@ $('say').onclick = async () => {
 
 // ---- start ----
 
-for (const id of ['language', 'speech-language']) $(id).append(...Object.entries(LANGUAGES).map(([code, { name }]) => new Option(name, code)));
 const theirs = navigator.language?.slice(0, 2);
-if (LANGUAGES[theirs]) $('language').value = $('speech-language').value = theirs;
-await findMine();
-if (mine) $('speech-language').value = mine.language;
-listVoices(mine ? 'mine' : 'amelia');
-setScript();
-suggest();
+function modelNote() {
+  const other = Object.values(MODELS).find(m => m !== model && m.mine);
+  $('get-note').textContent = model.note;
+  if (!model.mine && other) {
+    $('get-note').textContent += ` Your ${other.name} voice is still saved. ` +
+      (take ? 'Train this model on the same recording below.' : 'Record or upload a clip to make a voice for this model.');
+  }
+}
+
+function selectModel() {
+  if (model) {
+    model.recordLanguage = $('language').value;
+    model.speechLanguage = $('speech-language').value;
+    model.voice = $('voice').value;
+    clearOutput();
+    releaseWorker();
+  }
+  model = MODELS[$('model').value];
+  remember('speech-model', $('model').value);
+  problem('');
+  $('consent').checked = false;
+  show($('trained'), false);
+  show($('stages'), false);
+  show($('variation-label'), pocket());
+  modelNote();
+  $('current-model').textContent = model.name;
+  $('download').textContent = pref(model.downloaded) ? 'Load the model' : 'Download the model';
+  $('take-note').textContent = `This saves a voice for ${model.name} only. Switch models to reuse this recording before closing the tab.`;
+  $('delivery').textContent = 'Leave a blank line for a longer pause.' + (pocket() ? ' Higher variation can change both expression and pronunciation.' : '');
+  const languages = pocket() ? ['en'] : Object.keys(LANGUAGES);
+  const defaultLanguage = languages.includes(theirs) ? theirs : 'en';
+  for (const id of ['language', 'speech-language']) {
+    $(id).replaceChildren(...languages.map(code => new Option(LANGUAGES[code].name, code)));
+  }
+  $('language').value = pocket() ? 'en' : take?.language || model.recordLanguage || defaultLanguage;
+  $('speech-language').value = model.speechLanguage || model.mine?.language || defaultLanguage;
+  listVoices(model.voice);
+  useOwnWords(ownWords());
+  suggest();
+  controls();
+
+  if (!pocket() && !window.crossOriginIsolated) {
+    const cannotRun = () => {
+      if (!pocket()) problem('NeuTTS needs browser threads. Try Pocket TTS for English, or open the page in Safari or Chrome outside an in-app browser.');
+    };
+    if (!('serviceWorker' in navigator) || sessionStorage.getItem('reloaded')) cannotRun();
+    else window.noThreads?.then((refused) => refused && cannotRun());
+  } else if (pref(model.downloaded)) getModel().catch(() => {});
+}
+
+await Promise.all(Object.values(MODELS).map(findMine));
+$('model').value = pref('speech-model') === 'pocket' ? 'pocket' : 'neutts';
+$('model').onchange = selectModel;
+selectModel();
 drawWave([], false);
 addEventListener('resize', () => { if (!recording && !take) drawWave([], false); });
-$('consent').checked = false;
-
-if (!window.crossOriginIsolated) {
-  $('download').disabled = true;
-  const cannotRun = () => problem("This browser can't run the voice model. If you opened this link inside another app, open it in Safari or Chrome instead, and not in a private window.");
-  if (!('serviceWorker' in navigator) || sessionStorage.getItem('reloaded')) cannotRun();
-  else window.noThreads?.then((refused) => refused && cannotRun());
-} else if (localStorage.getItem('downloaded')) getModel().catch(() => {});   // it is already on this device

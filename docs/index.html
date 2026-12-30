@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Read it in my voice</title>
-<meta name="description" content="Record one sentence and hear any text read aloud in your voice. NeuTTS Mini 1, running on your own device.">
+<meta name="description" content="Record one sentence and hear any text in your voice with NeuTTS Mini 1 or Pocket TTS, running on your own device.">
 <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#15171c" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%231b1e27'/><path d='M7 13v6M12 9v14M17 12v8M22 7v18' stroke='%23ffdf3d' stroke-width='3' stroke-linecap='round'/></svg>">
@@ -28,12 +28,19 @@ if (!window.crossOriginIsolated && window.isSecureContext && 'serviceWorker' in 
   <p id="problem" class="notice" role="alert" hidden></p>
 
   <section id="get" aria-labelledby="get-title">
-    <h2 id="get-title">Get the voice model</h2>
-    <p id="get-note">A one-time download of <span id="size">128 MB</span>. Use Wi-Fi if you can. You can record while it loads.</p>
+    <div class="row">
+      <h2 id="get-title"><label for="model">Speech model</label></h2>
+      <select id="model" aria-describedby="get-note" disabled>
+        <option value="neutts">NeuTTS Mini 1</option>
+        <option value="pocket">Pocket TTS</option>
+      </select>
+    </div>
+    <p id="get-note"></p>
+    <p id="model-ready" class="figures" role="status" hidden></p>
     <button id="download" class="primary">Download the model</button>
     <div id="loading" hidden>
       <progress id="bar" max="1" value="0" aria-labelledby="loaded"></progress>
-      <p id="loaded" class="figures"></p>
+      <p id="loaded" class="figures" role="status"></p>
     </div>
   </section>
 
@@ -62,35 +69,59 @@ if (!window.crossOriginIsolated && window.isSecureContext && 'serviceWorker' in 
     <div id="take" hidden>
       <audio id="review" controls></audio>
       <label class="check"><input id="consent" type="checkbox"> <span>This is my voice, or I have the speaker's permission.</span></label>
+      <p id="take-note" class="figures"></p>
       <button id="train" class="primary" disabled>Train the voice</button>
     </div>
     <ol id="stages" hidden>
       <li data-stage="wait">Wait for the model to finish loading</li>
-      <li data-stage="listen">Learn the voice from your recording</li>
+      <li id="listen" data-stage="listen">Learn the voice from your recording</li>
       <li data-stage="ready">Get ready to speak</li>
     </ol>
     <p id="trained" class="notice good" role="status" hidden></p>
   </section>
 
   <section id="speak" aria-labelledby="speak-title">
-    <h2 id="speak-title">Make it speak</h2>
+    <div class="row">
+      <h2 id="speak-title">Make it speak</h2>
+      <a href="#get" id="current-model" class="figures"></a>
+    </div>
     <div class="fields">
       <label>Voice <select id="voice"></select></label>
       <label>Language <select id="speech-language"></select></label>
     </div>
+    <div class="fields">
+      <label>Speaking speed
+        <select id="speed">
+          <option value="0.85">0.85×</option>
+          <option value="0.95">0.95×</option>
+          <option value="1" selected>1× · Original</option>
+          <option value="1.05">1.05×</option>
+          <option value="1.15">1.15×</option>
+        </select>
+      </label>
+      <label id="variation-label" hidden>Voice variation
+        <select id="variation">
+          <option value="0.15">Low</option>
+          <option value="0.3" selected>Balanced</option>
+          <option value="0.55">High</option>
+        </select>
+      </label>
+    </div>
     <label for="text">Text to read aloud</label>
-    <textarea id="text" rows="4" maxlength="1500"></textarea>
+    <textarea id="text" rows="4" maxlength="1500" aria-describedby="delivery"></textarea>
+    <p id="delivery" class="figures">Leave a blank line for a longer pause.</p>
     <div class="row">
       <button id="say" class="primary" disabled>Read it aloud</button>
       <a id="save" class="button" download="my-voice.wav" hidden>Save audio</a>
     </div>
     <p id="spoken" aria-live="off" hidden></p>
     <p id="status" class="figures" role="status"></p>
-    <button id="forget" class="link" hidden>Delete my voice from this device</button>
+    <button id="forget" class="link" hidden></button>
   </section>
 
   <footer>
     <p>Speech by <a href="https://huggingface.co/neuphonic/neutts-mini-1">NeuTTS Mini 1</a>, copyright Neuphonic Limited, under the <a href="licenses/NeuTTS-LICENSE.txt">NeuTTS Open License 1.1</a>. <a href="licenses/NOTICES.txt">Other notices</a>. This demo isn't made or endorsed by Neuphonic.</p>
+    <p><a href="https://huggingface.co/kyutai/pocket-tts">Pocket TTS</a> by Kyutai, <a href="https://huggingface.co/thewh1teagle/pocket-tts-onnx">ONNX conversion</a> and adapted runtime by thewh1teagle, <a href="https://huggingface.co/kyutai/tts-voices">voices</a> including Alba MacKenna. <a href="licenses/Pocket-CC-BY-4.0.txt">CC BY 4.0</a>. Microsoft ONNX Runtime Web (<a href="licenses/ORT-LICENSE.txt">MIT</a>, <a href="licenses/ORT-ThirdPartyNotices.txt">notices</a>).</p>
     <p>Speech made here is synthetic. Tell people when they are hearing a cloned voice.</p>
   </footer>
 </main>

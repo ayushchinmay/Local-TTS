@@ -1,54 +1,20 @@
 // Owns the WebAssembly engine: downloads and keeps the model, and answers the page's requests.
 import createNeuTTS from './engine/neutts-web.js';
+import { part } from './model-files.js';
+import { progress, send, serve } from './worker-api.js';
 
 const CACHE = 'neutts-mini-1-v1';
-const PAUSE = 0.25;   // seconds between sentences
 const pending = new Map();
-let m, heap, nextId = 1, run = null, stopped = -1, manifest;
-
-const send = (type, data = {}, transfer = []) => postMessage({ type, ...data }, transfer);
+let m, heap, nextId = 1, output, manifest;
 
 // ---- the model's files: in parts, so a phone that loses its connection repeats 8 MB and not 50 ----
-
-async function part(url, size, onBytes) {
-  const cache = await caches.open(CACHE).catch(() => null);
-  const kept = await cache?.match(url);
-  if (kept) {
-    const bytes = new Uint8Array(await kept.arrayBuffer());
-    if (bytes.length === size) { onBytes(size); return bytes; }
-    await cache.delete(url);
-  }
-  for (let attempt = 0; ; attempt++) {
-    let got = 0;
-    try {
-      const response = await fetch(url, { cache: 'no-store' });
-      if (!response.ok) throw new Error(`the server answered ${response.status}`);
-      const bytes = new Uint8Array(size), reader = response.body.getReader();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (got + value.length > size) throw new Error('a file is larger than expected');
-        bytes.set(value, got);
-        got += value.length;
-        onBytes(value.length);
-      }
-      if (got !== size) throw new Error('the connection closed early');
-      await cache?.put(url, new Response(bytes)).catch(() => {});   // no room to keep it: use it this once
-      return bytes;
-    } catch (error) {
-      onBytes(-got);
-      if (attempt === 3) throw new Error(`The model didn't download: ${error.message}. Check your connection and try again.`);
-      await new Promise((r) => setTimeout(r, 800 * 2 ** attempt));
-    }
-  }
-}
 
 async function file(name, onBytes) {
   const { size, parts } = manifest.files[name];
   const whole = new Uint8Array(size);
   let at = 0;
   const jobs = parts.map((p) => ({ url: `models/${p.name}`, size: p.size, at: (at += p.size) - p.size }));
-  const next = async () => { for (let j; (j = jobs.shift());) whole.set(await part(j.url, j.size, onBytes), j.at); };
+  const next = async () => { for (let j; (j = jobs.shift());) whole.set(await part(CACHE, j.url, j.size, onBytes), j.at); };
   await Promise.all([next(), next(), next()]);
   return whole;
 }
@@ -84,11 +50,7 @@ async function load({ threads }) {
     manifest = await response.json();
   }
   const names = Object.keys(manifest.files), total = names.reduce((n, f) => n + manifest.files[f].size, 0);
-  let loaded = 0, said = 0;
-  const onBytes = (n) => {
-    loaded += n;
-    if (Date.now() - said > 100 || loaded === total) { said = Date.now(); send('progress', { loaded, total }); }
-  };
+  const onBytes = progress(total);
   const [backbone, decoder] = await Promise.all([file('backbone', onBytes), file('decoder', onBytes)]);
   await file('encoder', onBytes);   // only kept for now: it is read when a voice is made
 
@@ -108,12 +70,12 @@ async function load({ threads }) {
       const pcm = new Float32Array(n);
       pcm.set(new Float32Array(heap.buffer, ptr, n));
       m._free(ptr);
-      if (run !== null && run > stopped) send('audio', { run, pcm }, [pcm.buffer]);
+      output?.audio(pcm);
     },
     onWord(id, index, text, start, end) {
       const word = m.UTF8ToString(text);
       m._free(text);
-      if (run !== null && run > stopped) send('word', { run, word, start, end });
+      output?.word(word, start, end);
     },
   });
   m.FS.writeFile('/backbone.gguf', backbone);
@@ -141,29 +103,13 @@ async function voice({ bytes, transcript, language }) {
   return call('voice', '/voice.mtv', transcript, language);
 }
 
-async function speak({ run: id, sentences, language }) {
-  run = id;
-  let ms = 0;
-  for (const text of sentences) {
-    if (run <= stopped) break;
-    send('sentence', { run });
-    ms += (await call('speak', text, language, 0)).ms;
-    // speech stops right after the last word: leave the pause a reader would
-    if (run > stopped && text !== sentences.at(-1)) send('audio', { run, pcm: new Float32Array(24000 * PAUSE) });
+async function render(phrase) {
+  output = phrase;
+  try {
+    await call('speak', phrase.text, phrase.language, 0);
+  } finally {
+    output = null;
   }
-  return { ms };
 }
 
-const requests = { load, clone, voice, speak };
-let queue = Promise.resolve();
-
-onmessage = ({ data: { type, id, ...args } }) => {
-  if (type === 'stop') {
-    stopped = Math.max(stopped, args.run);
-    m?._nw_stop(nextId);
-    return;
-  }
-  queue = queue.then(() => requests[type](args)).then(
-    (result) => send('reply', { id, result }),
-    (error) => send('reply', { id, error: error?.message || String(error) }));
-};
+serve({ load, clone, voice, render, stop: () => m?._nw_stop(nextId) });

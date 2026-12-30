@@ -26,7 +26,15 @@ section { background: var(--sheet); border: 1px solid var(--line); border-radius
 .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; margin: .75rem 0; }
 .fields label { display: grid; gap: .25rem; min-width: 0; }
+.fields select { min-width: 0; }
+@media (max-width: 22rem) { .fields { grid-template-columns: 1fr; } }
 label { font-size: .9375rem; }
+h2 label { color: inherit; font: inherit; }
+#model { flex: 0 1 15rem; font-weight: 600; }
+#model-ready { color: var(--good); font-weight: 600; }
+#delivery { margin: -.45rem 0 1rem; }
+#get { scroll-margin-top: 1rem; }
+@media (max-width: 30rem) { #model { flex: 1 1 100%; } }
 
 button, .button, select, textarea { font: inherit; color: inherit; border-radius: 10px; }
 button, .button { min-height: 3rem; padding: .6rem 1.15rem; border: 1px solid var(--line); background: transparent; cursor: pointer; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: .6rem; touch-action: manipulation; }
@@ -73,7 +81,7 @@ progress::-moz-progress-bar { background: var(--ink); }
 
 .notice { border-left: 4px solid var(--red); padding: .35rem 0 .35rem .8rem; margin: 1rem 0 0; }
 .notice.good { border-color: var(--marker); }
-#spoken { font-size: 1.35rem; line-height: 1.55; font-weight: 600; letter-spacing: -.01em; margin-top: 1rem; }
+#spoken { font-size: 1.35rem; line-height: 1.55; font-weight: 600; letter-spacing: -.01em; margin-top: 1rem; overflow-wrap: anywhere; }
 #spoken span { padding: .05em .15em; margin: 0 -.15em; border-radius: .15em; color: var(--soft); }
 #spoken span.said { color: var(--ink); }
 #spoken span.now { background: var(--marker); color: var(--on-marker); }
