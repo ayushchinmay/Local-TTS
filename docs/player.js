@@ -34,6 +34,7 @@ export class Player {
   }
 
   get made() { return this.samples / RATE; }
+  get starved() { return this.playing && !this.finished && this.at <= this.c.currentTime; }
 
   push(samples) {
     if (!samples.length) return;
@@ -60,6 +61,9 @@ export class Player {
 
   pump() {
     if (this.paused) return;
+    // If playback overtakes generation, build a short lead again. Otherwise
+    // slow devices can alternate tiny fragments of speech with gaps.
+    if (this.starved && this.samples - this.scheduled < 2 * RATE) return;
     this.playing = true;
     while (this.next < this.pieces.length && this.at < this.c.currentTime + 8) {
       const pcm = this.pieces[this.next];

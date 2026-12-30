@@ -11,7 +11,7 @@ export async function cachedFile(cache, path) {
 }
 
 // Local NeuTTS parts use their content-addressed names. Verify the full
-// digest for each Hojo model part before using or caching it.
+// digest for each Pocket TTS file before using or caching it.
 async function matches(bytes, sha256) {
   if (!sha256) return true;
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));

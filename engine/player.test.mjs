@@ -100,6 +100,31 @@ test('slow generation starts with bounded buffering and excludes underruns from 
   assert.ok(player.over());
 });
 
+test('after running dry, the reader rebuilds a lead and flushes the final short fragment', () => {
+  const clock = new AudioClock(), player = new Player(clock, 90);
+  player.push(new Float32Array(3 * RATE));
+  clock.advance(4);
+  assert.ok(player.starved);
+  const frame = new Float32Array(1920);
+  for (let i = 0; i < 24; i++) {
+    player.push(frame);
+    clock.advance(0.1);
+  }
+  assert.equal(clock.queued.size, 0);
+  assert.equal(player.position(), 3);
+  player.push(frame);
+  assert.equal(clock.queued.size, 25);
+  assert.ok(!player.starved);
+  clock.advance(3);
+  player.push(frame);
+  assert.ok(player.starved);
+  player.finish();
+  assert.equal(clock.queued.size, 1);
+  clock.advance(1);
+  assert.ok(player.over());
+  assert.equal(player.position(), 5.08);
+});
+
 test('recording preview keeps the input sample rate and clips out-of-range samples', async () => {
   const wave = recordingWav(Float32Array.of(-2, 2), 48000);
   assert.equal(wave.type, 'audio/wav');

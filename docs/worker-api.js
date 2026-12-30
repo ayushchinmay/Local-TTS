@@ -14,7 +14,7 @@ export function progress(total) {
 
 export function serve({ load, clone, voice, render, stop }) {
   let stopped = -1, queue = Promise.resolve();
-  async function speak({ run, phrases, speed, language }) {
+  async function speak({ run, phrases, speed, language, temperature }) {
     const began = performance.now();
     const cancelled = () => run <= stopped;
     for (const { text, pause } of phrases) {
@@ -35,7 +35,7 @@ export function serve({ load, clone, voice, render, stop }) {
       const word = (word, start, end) => {
         if (!cancelled()) send('word', { run, word, start: start / speed, end: end / speed });
       };
-      await render({ text, language, audio, word, cancelled });
+      await render({ text, language, temperature, audio, word, cancelled });
       if (cancelled()) break;
       audio(new Float32Array(), true);
       // Some engines include silence after the last word. Top it up only if needed.

@@ -10,6 +10,8 @@ import wave
 from playwright.sync_api import sync_playwright
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
+POCKET = ("https://huggingface.co/thewh1teagle/pocket-tts-onnx/resolve/"
+          "110f5251188e9407b4f724acdd8b0dfd0b20692a/en/")
 
 
 class Static(SimpleHTTPRequestHandler):
@@ -20,7 +22,14 @@ class Static(SimpleHTTPRequestHandler):
 def check(page, args):
     errors, requests = [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.context.on("request", lambda r: requests.append((r.method, r.url.split("?")[0])))
+    def record(request):
+        # Check the original asset URL, without recording signed CDN redirects.
+        root = request
+        while root.redirected_from:
+            root = root.redirected_from
+        requests.append((request.method, root.url))
+
+    page.context.on("request", record)
     page.set_default_timeout(120_000)
 
     def wait(condition):
@@ -30,14 +39,19 @@ def check(page, args):
         }}""")
         assert page.is_hidden("#problem"), page.inner_text("#problem")
 
-    def local_only():
+    def downloads_only():
         origins = (args.url, "blob:" + args.url)
-        assert all(method == "GET" and url.startswith(origins) for method, url in requests), requests
+        files = {POCKET + name for name in ("assets.json", "model.onnx", "encoder.onnx")}
+        unexpected = [(m, url.split("?")[0]) for m, url in requests
+                      if m != "GET" or not (url.startswith(origins) or url in files)]
+        assert not unexpected, unexpected
 
     def select(model):
         page.select_option("#model", model)
         assert page.is_hidden("#save") and page.is_hidden("#spoken")
-        assert page.locator("#speech-language option").count() == (2 if model == "hojo" else 7)
+        assert page.locator("#speech-language option").count() == (1 if model == "pocket" else 7)
+        assert page.is_visible("#variation") == (model == "pocket")
+        assert page.is_visible("#speech-language") == (model == "neutts")
         if page.is_visible("#download"):
             page.click("#download")
         wait("!el('say').disabled")
@@ -91,7 +105,7 @@ def check(page, args):
     page.goto(args.url)
     page.wait_for_function("crossOriginIsolated && !document.querySelector('#model').disabled")
     assert page.input_value("#model") == "neutts"
-    assert page.locator("#model option").all_text_contents() == ["NeuTTS Mini 1", "Hojo-TTS-Light V2"]
+    assert page.locator("#model option").all_text_contents() == ["NeuTTS Mini 1", "Kyutai Pocket TTS"]
     select("neutts")
     start_document()
     speak()
@@ -100,51 +114,65 @@ def check(page, args):
         page.wait_for_selector("#take")
         page.fill("#transcript", args.transcript)
         clone()
-    assert not any("/models/hojo/" in url for _, url in requests)
-    select("hojo")
-    assert page.input_value("#voice") == "amelia" and page.is_hidden("#words")
+    assert not any(url.startswith("https:") for _, url in requests)
+    select("pocket")
+    assert page.locator("#voice option").all_text_contents() == ["Anna", "Michael", "Alba"]
+    assert page.input_value("#voice") == "anna" and page.is_hidden("#words")
+    assert page.input_value("#variation") == "0.3"
     start_document()
-    page.select_option("#voice", "oscar")
+    page.select_option("#voice", "michael")
+    page.select_option("#variation", "0.15")
     page.select_option("#speed", "0.95")
     speak()
-    page.select_option("#speech-language", "zh")
-    speak("你好，今天天气很好。\n\n我们一起去散步吧。")
-    page.select_option("#speech-language", "en")
+    page.select_option("#voice", "alba")
+    page.select_option("#variation", "0.55")
+    speak("Did you hear the news?\n\nWe made it just in time!")
+    assert not any(url.endswith("encoder.onnx") for _, url in requests)
     if args.clip:
+        page.select_option("#variation", "0.3")
         clone()  # same in-memory audio, separate model-specific embedding
-    local_only()
+        assert any(url.endswith("encoder.onnx") for _, url in requests)
+    downloads_only()
     requests.clear()
 
     page.reload()
     wait("!el('say').disabled")
-    assert page.input_value("#model") == "hojo"
+    assert page.input_value("#model") == "pocket"
     if args.clip:
         assert page.input_value("#voice") == "mine"
         speak()
         page.click("#forget")
-        wait("el('voice').value === 'amelia' && !el('say').disabled")
+        wait("el('voice').value === 'anna' && !el('say').disabled")
     page.click("#say")
     wait("el('spoken').children.length")
     select("neutts")  # stop playback and invalidate the old worker
     assert page.input_value("#voice") == ("mine" if args.clip else "amelia")
     speak()
-    local_only()
-    assert not any(url.endswith(".bin") for _, url in requests), "Expected a cached reload"
-    # Simulate a returning visitor. Old embeddings must never become Hojo input.
+    downloads_only()
+    assert not any(url.endswith(".bin") or url.startswith(POCKET) for _, url in requests), "Expected a cached reload"
+    # Simulate a returning visitor. Hojo voices stay on disk until explicit removal.
     page.evaluate("""async () => {
-        localStorage.setItem("speech-model", "pocket");
-        await (await caches.open("my-voice-pocket-en-v1")).put("voice", new Response("previous"));
+        localStorage.setItem("speech-model", "hojo");
+        localStorage.setItem("downloaded-hojo-v2", "1");
+        await (await caches.open("my-voice-hojo-v2")).put("voice", new Response("previous"));
+        await caches.open("hojo-light-v2");
     }""")
     page.reload()
-    wait("el('model').value === 'hojo' && !el('say').disabled")
-    assert page.input_value("#voice") == "amelia"
+    wait("el('model').value === 'neutts' && !el('say').disabled")
+    assert page.input_value("#voice") == ("mine" if args.clip else "amelia")
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    page.click("#remove-previous")
+    assert page.evaluate("caches.has('my-voice-hojo-v2')")
     page.once("dialog", lambda dialog: dialog.accept())
     page.click("#remove-previous")
     page.wait_for_selector("#remove-previous", state="hidden")
-    assert not page.evaluate("caches.has('my-voice-pocket-en-v1')")
+    assert not page.evaluate("caches.has('my-voice-hojo-v2')")
+    assert not page.evaluate("caches.has('hojo-light-v2')")
+    assert page.evaluate("caches.has('pocket-tts-en-v1')")
+    assert not page.evaluate("localStorage.getItem('downloaded-hojo-v2')")
     if args.clip:
         assert page.evaluate("caches.has('my-voice')")
-    local_only()
+    downloads_only()
     assert not errors, errors
 
 

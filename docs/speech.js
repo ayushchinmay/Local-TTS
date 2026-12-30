@@ -27,9 +27,8 @@ export function limitSilence() {
 // Keep a question and answer in the same request. Give paragraph breaks
 // more room than a comma or a forced length cut.
 export function phrasesOf(text, language) {
-  // NeuTTS caps each request at 30 seconds. Allow extra time for CJK scripts.
-  const limit = language === 'zh' ? 80 : language === 'ko' ? 105 : 210;
-  const joiner = language === 'zh' ? '' : ' ';
+  // NeuTTS caps each request at 30 seconds. Allow extra time for Korean.
+  const limit = language === 'ko' ? 105 : 210;
   const segmenter = Intl.Segmenter && new Intl.Segmenter(language, { granularity: 'sentence' });
   const phrases = [];
   const add = (s, pause) => {
@@ -48,7 +47,7 @@ export function phrasesOf(text, language) {
     let group = '';
     for (let s of sentences) {
       s = s.trim();
-      if (group && group.length + s.length + joiner.length > limit) {
+      if (group && group.length + s.length + 1 > limit) {
         add(group, gap(group));
         group = '';
       }
@@ -62,7 +61,7 @@ export function phrasesOf(text, language) {
         add(s.slice(0, cut), 0.12);
         s = s.slice(cut).trimStart();
       }
-      group = group ? group + joiner + s : s;
+      group = group ? group + ' ' + s : s;
     }
     add(group, 0.42);
   }
