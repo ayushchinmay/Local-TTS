@@ -1,3 +1,15 @@
+// Cache Storage resolves relative keys against the page or worker URL. After
+// the Pages rename, existing voices and model parts still have the old path.
+export async function cachedFile(cache, path) {
+  if (!cache) return;
+  const hit = await cache.match(path);
+  if (hit || location.origin !== 'https://ayushchinmay.github.io' ||
+      !location.pathname.startsWith('/Local-TTS/')) return hit;
+  if (path === 'voice' || path.startsWith('models/')) {
+    return cache.match('/neutts-voice-demo/' + path);
+  }
+}
+
 // Local NeuTTS parts use their content-addressed names. Verify the full
 // digest for each third-party Pocket file before using or caching it.
 async function matches(bytes, sha256) {
@@ -8,7 +20,7 @@ async function matches(bytes, sha256) {
 
 export async function part(cacheName, url, size, onBytes, sha256) {
   const cache = await self.caches?.open(cacheName).catch(() => null);
-  const kept = await cache?.match(url).catch(() => null);
+  const kept = await cachedFile(cache, url).catch(() => null);
   if (kept) {
     const bytes = new Uint8Array(await kept.arrayBuffer());
     if (bytes.length === size && await matches(bytes, sha256)) { onBytes(size); return bytes; }

@@ -1,4 +1,5 @@
 import { phrasesOf, RATE } from './speech.js';
+import { cachedFile } from './model-files.js';
 
 const $ = (id) => document.getElementById(id);
 const show = (element, on = true) => { element.hidden = !on; };
@@ -396,7 +397,7 @@ async function keepMine({ shelf, mine }) {
 }
 async function findMine(engine) {
   try {
-    const kept = await (await caches.open(engine.shelf)).match('voice');
+    const kept = await cachedFile(await caches.open(engine.shelf), 'voice');
     if (kept) engine.mine = { bytes: new Uint8Array(await kept.arrayBuffer()), ...JSON.parse(decodeURIComponent(kept.headers.get('x-voice'))) };
   } catch { /* nothing kept */ }
 }

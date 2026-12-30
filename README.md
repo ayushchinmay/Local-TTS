@@ -1,6 +1,8 @@
-# Read it in my voice
+# Local-TTS
 
-A web page that learns a voice from one spoken sentence and reads text aloud in it. Choose a **Speech model**
+[Open Local-TTS](https://ayushchinmay.github.io/Local-TTS/)
+
+Local-TTS learns a voice from one spoken sentence and reads text aloud in it. Choose a **Speech model**
 at the top of the page. Recording, voice cloning and speech generation all run on the visitor's device.
 The site has no inference server. Neither the recording nor the text is sent to a model provider.
 
